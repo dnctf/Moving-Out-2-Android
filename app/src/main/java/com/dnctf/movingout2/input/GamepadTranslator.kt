@@ -21,7 +21,7 @@ class GamepadTranslator(private val deadzone: Float = 0f) {
     }
 
     fun onMotion(event: MotionEvent): ControllerState? {
-        if (event.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK) == 0) return null
+        if (!isGameControllerSource(event.source)) return null
         if (event.actionMasked == MotionEvent.ACTION_CANCEL) return onMotionCancelled()
 
         val device = InputDevice.getDevice(event.deviceId)

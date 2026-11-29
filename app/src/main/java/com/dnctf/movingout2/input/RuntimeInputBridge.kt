@@ -29,6 +29,7 @@ data class RuntimeInputCapabilities(
 class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTransport()) {
     @Volatile private var runtimeSessionActive = false
     @Volatile private var lastReaderHeartbeat = 0L
+    @Volatile private var readerBaselineReady = false
     @Volatile var status = InputBridgeStatus.BRIDGE_UNSUPPORTED
         private set
     val capabilities: RuntimeInputCapabilities get() = RuntimeInputCapabilities(
@@ -43,7 +44,9 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
         runtimeSessionActive = false
         lastReaderHeartbeat = 0L
         val initialized = transport.init(shmFilePath)
-        if (initialized) lastReaderHeartbeat = transport.readReaderHeartbeat() ?: 0L
+        val baseline = if (initialized) transport.readReaderHeartbeat() else null
+        readerBaselineReady = baseline != null
+        lastReaderHeartbeat = baseline ?: 0L
         updateStatus()
         return initialized
     }
@@ -55,7 +58,13 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
      */
     fun beginRuntimeSession() {
         runtimeSessionActive = false
-        lastReaderHeartbeat = transport.readReaderHeartbeat() ?: 0L
+        val baseline = if (transport.isNativeAvailable() && transport.isInitialized()) {
+            transport.readReaderHeartbeat()
+        } else {
+            null
+        }
+        readerBaselineReady = baseline != null
+        lastReaderHeartbeat = baseline ?: 0L
         updateStatus()
     }
 
@@ -70,20 +79,36 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
      * intentionally leaves the status in BRIDGE_READY_WAITING_RUNTIME.
      */
     fun refreshRuntimeConnectionFromReader(): Boolean {
-        if (!transport.isNativeAvailable() || !transport.isInitialized()) return false
-        val heartbeat = transport.readReaderHeartbeat() ?: return false
-        when {
-            heartbeat > 0L && heartbeat != lastReaderHeartbeat -> {
-                lastReaderHeartbeat = heartbeat
-                runtimeSessionActive = true
-                updateStatus()
-            }
-            heartbeat == 0L && lastReaderHeartbeat > 0L -> {
-                lastReaderHeartbeat = 0L
-                runtimeSessionActive = false
-                updateStatus()
-            }
+        if (!transport.isNativeAvailable() || !transport.isInitialized()) {
+            runtimeSessionActive = false
+            readerBaselineReady = false
+            updateStatus()
+            return false
         }
+        val heartbeat = transport.readReaderHeartbeat()
+        if (heartbeat == null) {
+            // A failed read invalidates previous connection evidence. Require a fresh
+            // baseline and then a subsequent counter change before reconnecting.
+            runtimeSessionActive = false
+            readerBaselineReady = false
+            updateStatus()
+            return false
+        }
+        if (!readerBaselineReady) {
+            // The first successful sample after a missing baseline is not proof of activity.
+            lastReaderHeartbeat = heartbeat
+            readerBaselineReady = true
+            runtimeSessionActive = false
+            updateStatus()
+            return false
+        }
+        if (heartbeat != lastReaderHeartbeat) {
+            lastReaderHeartbeat = heartbeat
+            runtimeSessionActive = heartbeat != 0L
+        } else if (heartbeat == 0L) {
+            runtimeSessionActive = false
+        }
+        updateStatus()
         return status == InputBridgeStatus.BRIDGE_CONNECTED
     }
 
@@ -142,6 +167,7 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
         transport.destroy()
         runtimeSessionActive = false
         lastReaderHeartbeat = 0L
+        readerBaselineReady = false
         status = InputBridgeStatus.BRIDGE_UNSUPPORTED
     }
     fun isNativeAvailable() = transport.isNativeAvailable()

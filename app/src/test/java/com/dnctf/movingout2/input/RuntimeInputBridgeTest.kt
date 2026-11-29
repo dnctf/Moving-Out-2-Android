@@ -11,13 +11,14 @@ class RuntimeInputBridgeTest {
         var lastPacket = byteArrayOf()
         var disconnectFailures = mutableSetOf<Int>()
         var readerHeartbeat: Long? = 0L
+        var nativeAvailable = true
         override fun init(shmFilePath: String) = (shmFilePath.isNotBlank()).also { initialized = it }
         override fun writePacket(playerIndex: Int, connected: Boolean, packet: ByteArray): Boolean {
             lastPlayer = playerIndex; lastConnected = connected; lastPacket = packet.copyOf()
             return initialized && playerIndex !in disconnectFailures
         }
         override fun destroy() { initialized = false }
-        override fun isNativeAvailable() = true
+        override fun isNativeAvailable() = nativeAvailable
         override fun isInitialized() = initialized
         override fun readReaderHeartbeat() = readerHeartbeat
     }
@@ -166,6 +167,54 @@ class RuntimeInputBridgeTest {
         assertEquals(InputBridgeStatus.BRIDGE_READY_WAITING_RUNTIME, bridge.status)
         assertTrue(bridge.isInitialized())
         assertTrue(bridge.isNativeAvailable())
+    }
+
+    @Test fun heartbeatReadFailureDropsStaleConnectionAndRequiresFreshEvidence() {
+        val fake = FakeTransport().apply { readerHeartbeat = 5L }
+        val bridge = RuntimeInputBridge(fake)
+        assertTrue(bridge.initialize("/tmp/input.shm"))
+        fake.readerHeartbeat = 6L
+        assertTrue(bridge.refreshRuntimeConnectionFromReader())
+        assertEquals(InputBridgeStatus.BRIDGE_CONNECTED, bridge.status)
+
+        fake.readerHeartbeat = null
+        assertFalse(bridge.refreshRuntimeConnectionFromReader())
+        assertEquals(InputBridgeStatus.BRIDGE_READY_WAITING_RUNTIME, bridge.status)
+        assertFalse(bridge.capabilities.runtimeConnectionConfirmed)
+
+        // The first recovered read only establishes a new baseline.
+        fake.readerHeartbeat = 6L
+        assertFalse(bridge.refreshRuntimeConnectionFromReader())
+        assertEquals(InputBridgeStatus.BRIDGE_READY_WAITING_RUNTIME, bridge.status)
+        fake.readerHeartbeat = 7L
+        assertTrue(bridge.refreshRuntimeConnectionFromReader())
+        assertEquals(InputBridgeStatus.BRIDGE_CONNECTED, bridge.status)
+    }
+
+    @Test fun missingSessionBaselineCannotPromoteAnAlreadyRunningReaderImmediately() {
+        val fake = FakeTransport().apply { readerHeartbeat = null }
+        val bridge = RuntimeInputBridge(fake)
+        assertTrue(bridge.initialize("/tmp/input.shm"))
+
+        fake.readerHeartbeat = 41L
+        assertFalse(bridge.refreshRuntimeConnectionFromReader())
+        assertEquals(InputBridgeStatus.BRIDGE_READY_WAITING_RUNTIME, bridge.status)
+        fake.readerHeartbeat = 42L
+        assertTrue(bridge.refreshRuntimeConnectionFromReader())
+        assertEquals(InputBridgeStatus.BRIDGE_CONNECTED, bridge.status)
+    }
+
+    @Test fun unavailableNativeTransportClearsConnectedStatus() {
+        val fake = FakeTransport().apply { readerHeartbeat = 8L }
+        val bridge = RuntimeInputBridge(fake)
+        assertTrue(bridge.initialize("/tmp/input.shm"))
+        fake.readerHeartbeat = 9L
+        assertTrue(bridge.refreshRuntimeConnectionFromReader())
+
+        fake.nativeAvailable = false
+        assertFalse(bridge.refreshRuntimeConnectionFromReader())
+        assertEquals(InputBridgeStatus.BRIDGE_UNSUPPORTED, bridge.status)
+        assertFalse(bridge.capabilities.runtimeConnectionConfirmed)
     }
 
     @Test fun neutralizationIsIdempotentAfterBridgeDestroy() {
