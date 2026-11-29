@@ -22,14 +22,18 @@ class RuntimeBundleImporter(
     private val maxDepth: Int = 24,
     private val storageReserveBytes: Long = 512L * 1024L * 1024L
 ) {
-    private val resolver = context.contentResolver
-    private val stageLog = RuntimeStageDiagnostics(context)
-    private val parent = File(context.filesDir, "native_runtime")
+    private val contextHolder: Context = context.applicationContext
+    private val resolver = contextHolder.contentResolver
+    private val stageLog = RuntimeStageDiagnostics(contextHolder)
+    private val parent = File(contextHolder.filesDir, "native_runtime")
     private val target = File(parent, "bundle")
     private val staging = File(parent, "bundle_staging")
     private val backup = File(parent, "bundle_backup")
 
-    fun importTree(uri: Uri): RuntimeImportResult {
+    fun importTree(uri: Uri): RuntimeImportResult =
+        RuntimeBundleImportGuard.withLock(parent) { importTreeLocked(uri) }
+
+    private fun importTreeLocked(uri: Uri): RuntimeImportResult {
         stageLog.event("STAGE_2_RUNTIME_EXTRACT", "TREE_IMPORT_START", mapOf("uriScheme" to uri.scheme))
         val journal = ImportDiagnosticJournal(File(contextHolder.filesDir, "diagnostics"))
         val archiveName = uri.lastPathSegment
@@ -88,7 +92,10 @@ class RuntimeBundleImporter(
      * Imports the published runtime ZIP directly from Android's Storage Access Framework.
      * Extraction always occurs in app-private filesDir (never shared/external storage).
      */
-    fun importZip(uri: Uri): RuntimeImportResult {
+    fun importZip(uri: Uri): RuntimeImportResult =
+        RuntimeBundleImportGuard.withLock(parent) { importZipLocked(uri) }
+
+    private fun importZipLocked(uri: Uri): RuntimeImportResult {
         stageLog.event("STAGE_2_RUNTIME_EXTRACT", "ZIP_IMPORT_START", mapOf("uriScheme" to uri.scheme))
         val journal = ImportDiagnosticJournal(File(contextHolder.filesDir, "diagnostics"))
         val displayName = runCatching {
@@ -190,7 +197,6 @@ class RuntimeBundleImporter(
 
     private fun resolverContext() = contextHolder
 
-    private val contextHolder: Context = context
 
     private class Counter(var files: Int = 0, var entries: Int = 0, var bytes: Long = 0)
 

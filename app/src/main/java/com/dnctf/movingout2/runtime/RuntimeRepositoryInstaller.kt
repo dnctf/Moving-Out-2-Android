@@ -84,16 +84,17 @@ class RuntimeRepositoryInstaller(
     private val backup = File(parent, "bundle_backup")
     private val archive = File(appContext.cacheDir, "runtime-download.zip")
 
-    fun installLatest(onProgress: (String) -> Unit = {}): RuntimeRepositoryInstallResult {
-        record(RuntimeDiagnostic.Severity.INFO, "installLatest started; filesDir=${appContext.filesDir.absolutePath}; cacheDir=${appContext.cacheDir.absolutePath}")
-        return try {
-            installLatestInternal(onProgress)
-        } catch (error: Exception) {
-            val trace = java.io.StringWriter().also { error.printStackTrace(java.io.PrintWriter(it)) }.toString()
-            record(RuntimeDiagnostic.Severity.ERROR, "Runtime install failed: ${error.javaClass.name}: ${error.message ?: "no message"}\n$trace")
-            throw error
+    fun installLatest(onProgress: (String) -> Unit = {}): RuntimeRepositoryInstallResult =
+        RuntimeBundleImportGuard.withLock(parent) {
+            record(RuntimeDiagnostic.Severity.INFO, "installLatest started; filesDir=${appContext.filesDir.absolutePath}; cacheDir=${appContext.cacheDir.absolutePath}")
+            try {
+                installLatestInternal(onProgress)
+            } catch (error: Exception) {
+                val trace = java.io.StringWriter().also { error.printStackTrace(java.io.PrintWriter(it)) }.toString()
+                record(RuntimeDiagnostic.Severity.ERROR, "Runtime install failed: ${error.javaClass.name}: ${error.message ?: "no message"}\n$trace")
+                throw error
+            }
         }
-    }
 
     private fun installLatestInternal(onProgress: (String) -> Unit): RuntimeRepositoryInstallResult {
         onProgress("Checking latest runtime release…")

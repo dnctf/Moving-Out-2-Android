@@ -5,6 +5,9 @@ import org.junit.Test
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 class RuntimeBundleImporterRollbackTest {
     @Test fun storagePreflightAcceptsExactReserve() {
@@ -73,6 +76,48 @@ class RuntimeBundleImporterRollbackTest {
         assertTrue(failure is IOException)
         assertTrue(failure!!.message.orEmpty().contains("rollback could not restore"))
         assertTrue(backup.exists())
+        root.deleteRecursively()
+    }
+
+    @Test fun runtimeImportGuardSerializesSharedRuntimeDirectoryAcrossInstances() {
+        val root = Files.createTempDirectory("runtime-import-lock").toFile()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val workerFailure = AtomicReference<Throwable?>(null)
+        val worker = Thread {
+            runCatching {
+                RuntimeBundleImportGuard.withLock(root) {
+                    entered.countDown()
+                    if (!release.await(5, TimeUnit.SECONDS)) {
+                        throw IOException("Timed out waiting to release test lock.")
+                    }
+                }
+            }.onFailure(workerFailure::set)
+        }
+        worker.start()
+        try {
+            assertTrue("first runtime operation did not acquire lock", entered.await(5, TimeUnit.SECONDS))
+            val failure = runCatching {
+                RuntimeBundleImportGuard.withLock(File(root, ".")) { "unexpected" }
+            }.exceptionOrNull()
+            assertTrue("second operation should be rejected", failure is IOException)
+        } finally {
+            release.countDown()
+            worker.join(5_000)
+        }
+        assertFalse("runtime operation thread did not finish", worker.isAlive)
+        assertNull(workerFailure.get())
+        assertEquals("lock released after operation", "ready", RuntimeBundleImportGuard.withLock(root) { "ready" })
+        root.deleteRecursively()
+    }
+
+    @Test fun runtimeImportGuardReleasesLockWhenOperationThrows() {
+        val root = Files.createTempDirectory("runtime-import-lock-failure").toFile()
+        val failure = runCatching {
+            RuntimeBundleImportGuard.withLock(root) { throw IOException("expected failure") }
+        }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals("lock released after exception", "recovered", RuntimeBundleImportGuard.withLock(root) { "recovered" })
         root.deleteRecursively()
     }
 }
