@@ -67,6 +67,46 @@ class WineSessionSupervisorTest {
         root.deleteRecursively()
     }
     @Test
+    fun winebootBootstrapPolicyRequiresZeroExitAndNoNtdllLoadError() {
+        assertTrue(WineBootstrapPolicy.isSuccessful(ExitResult(0, 1L, false, false, 12L), false))
+        assertFalse(WineBootstrapPolicy.isSuccessful(ExitResult(1, 1L, false, false, 12L), false))
+        assertFalse(WineBootstrapPolicy.isSuccessful(ExitResult(null, 1L, false, false, 12L), false))
+        assertFalse(WineBootstrapPolicy.isSuccessful(ExitResult(0, 1L, true, false, 12L), false))
+        assertFalse(WineBootstrapPolicy.isSuccessful(ExitResult(0, 1L, false, false, 12L), true))
+    }
+
+    @Test
+    fun winebootNtdllGateIgnoresStaleLogEntriesAndReadsOnlyCurrentAttempt() {
+        val log = File.createTempFile("wineboot-current-attempt", ".log")
+        try {
+            log.writeText("[old] wine: could not load ntdll.so\n")
+            val start = WineBootstrapPolicy.logLength(log)
+            assertFalse(WineBootstrapPolicy.hasNtdllLoadErrorSince(log, start))
+
+            log.appendText("[current] wineserver initialized\n")
+            assertFalse(WineBootstrapPolicy.hasNtdllLoadErrorSince(log, start))
+
+            log.appendText("[current] Cannot dlopen(\"/prefix/lib/wine/x86_64-unix/ntdll.so\")\n")
+            assertTrue(WineBootstrapPolicy.hasNtdllLoadErrorSince(log, start))
+        } finally {
+            log.delete()
+        }
+    }
+
+    @Test
+    fun winebootNtdllGateReadsFromStartAfterLogRotationOrTruncation() {
+        val log = File.createTempFile("wineboot-rotated-log", ".log")
+        try {
+            log.writeText("x".repeat(128))
+            val previousLength = WineBootstrapPolicy.logLength(log)
+            log.writeText("[current] wine: could not load ntdll.so\n")
+            assertTrue(WineBootstrapPolicy.hasNtdllLoadErrorSince(log, previousLength))
+        } finally {
+            log.delete()
+        }
+    }
+
+    @Test
     fun structuredLogRecordsPrefixTags() {
         val diagnostics = RuntimeDiagnostics()
         val tempLog = File.createTempFile("wine_session_test", ".log")
