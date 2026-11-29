@@ -6,9 +6,42 @@ import com.dnctf.movingout2.input.RuntimeInputBridge
 import java.io.File
 import java.io.FileWriter
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Fail-closed policy for Wine prefix bootstrap. Only diagnostics appended by the current
+ * wineboot invocation may block it; old log entries must not poison a later clean attempt.
+ */
+internal object WineBootstrapPolicy {
+    private const val MAX_LOG_SCAN_BYTES = 2L * 1024L * 1024L
+
+    fun logLength(file: File): Long =
+        runCatching { if (file.isFile) file.length() else 0L }.getOrDefault(0L)
+
+    fun hasNtdllLoadErrorSince(file: File, previousLength: Long): Boolean {
+        if (!file.isFile) return false
+        val appended = runCatching {
+            RandomAccessFile(file, "r").use { log ->
+                val length = log.length()
+                // A truncated/rotated log starts a new current-attempt segment at byte zero.
+                val start = if (previousLength >= 0L && previousLength <= length) previousLength else 0L
+                val count = (length - start).coerceAtMost(MAX_LOG_SCAN_BYTES).toInt()
+                ByteArray(count).also {
+                    log.seek(start)
+                    if (count > 0) log.readFully(it)
+                }
+            }
+        }.getOrDefault(ByteArray(0)).toString(Charsets.UTF_8).lowercase()
+        return appended.contains("could not load ntdll.so") ||
+            (appended.contains("cannot dlopen") && appended.contains("ntdll.so"))
+    }
+
+    fun isSuccessful(exit: ExitResult, ntdllErrorReported: Boolean): Boolean =
+        !exit.timedOut && exit.exitCode == 0 && !ntdllErrorReported
+}
 
 enum class WineSessionState {
     IDLE,
@@ -401,14 +434,28 @@ class WineSessionSupervisor(
         }
 
         return try {
+            val nativeLog = File(context.filesDir, "diagnostics/native-runtime.log")
+            val nativeLogStart = WineBootstrapPolicy.logLength(nativeLog)
             val proc = runner.start(box64, bootArgs, env, prefix, "BOX64-WINE")
             val exit = proc.waitFor(20000)
-            val nativeLog = File(context.filesDir, "diagnostics/native-runtime.log")
-            val ntdllErrorReported = runCatching { nativeLog.readText().contains("could not load ntdll.so", ignoreCase = true) || nativeLog.readText().contains("Cannot dlopen", ignoreCase = true) }.getOrDefault(false)
-            val ntdllStatus = if (ntdllErrorReported) "FAILED_ERROR_REPORTED" else if (!exit.timedOut && exit.exitCode == 0) "NO_NTDLL_LOAD_ERROR_REPORTED" else "UNKNOWN"
-            stageLog.event("STAGE_4_WINE_BOOTSTRAP", if (!exit.timedOut && exit.exitCode == 0 && !ntdllErrorReported) "WINEBOOT_PASS" else "WINEBOOT_FAIL", mapOf("pid" to exit.pid, "exitCode" to exit.exitCode, "timedOut" to exit.timedOut, "durationMs" to exit.durationMs, "ntdllLoadStatus" to ntdllStatus))
-            if (exit.timedOut || (exit.exitCode != null && exit.exitCode != 0)) {
-                diagnostics.record(RuntimeDiagnostic(RuntimeDiagnostic.Severity.ERROR, "supervisor", "wineboot initialization failed: exit=${exit.exitCode}, timedOut=${exit.timedOut}"))
+            // waitFor() observes process exit; join both pipe readers so the current attempt's
+            // final stderr/stdout lines are flushed before the bootstrap gate inspects the log.
+            runCatching {
+                proc.stdoutThread.join(250L)
+                proc.stderrThread.join(250L)
+            }
+            val ntdllErrorReported = WineBootstrapPolicy.hasNtdllLoadErrorSince(nativeLog, nativeLogStart)
+            val bootstrapSucceeded = WineBootstrapPolicy.isSuccessful(exit, ntdllErrorReported)
+            val ntdllStatus = if (ntdllErrorReported) "FAILED_ERROR_REPORTED" else if (bootstrapSucceeded) "NO_NTDLL_LOAD_ERROR_REPORTED" else "UNKNOWN"
+            stageLog.event("STAGE_4_WINE_BOOTSTRAP", if (bootstrapSucceeded) "WINEBOOT_PASS" else "WINEBOOT_FAIL", mapOf("pid" to exit.pid, "exitCode" to exit.exitCode, "timedOut" to exit.timedOut, "durationMs" to exit.durationMs, "ntdllLoadStatus" to ntdllStatus))
+            if (!bootstrapSucceeded) {
+                val reason = when {
+                    exit.timedOut -> "timed out"
+                    ntdllErrorReported -> "reported an ntdll.so load error"
+                    exit.exitCode == null -> "exit code unavailable"
+                    else -> "exit=${exit.exitCode}"
+                }
+                diagnostics.record(RuntimeDiagnostic(RuntimeDiagnostic.Severity.ERROR, "supervisor", "wineboot initialization failed: $reason"))
                 false
             } else {
                 diagnostics.record(RuntimeDiagnostic(RuntimeDiagnostic.Severity.INFO, "supervisor", "wineboot prefix bootstrap completed successfully"))
