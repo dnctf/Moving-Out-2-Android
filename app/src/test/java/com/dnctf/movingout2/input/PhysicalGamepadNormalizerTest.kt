@@ -62,9 +62,9 @@ class PhysicalGamepadNormalizerTest {
         assertEquals(MotionEvent.AXIS_RTRIGGER, layout.rightTrigger)
     }
 
-    @Test fun completeLegacyPairIsUsedOnlyWhenStandardPairIsUnavailable() {
+    @Test fun completeStandardPairWinsWhenBothLayoutsAreAdvertised() {
         val layout = PhysicalGamepadAxisLayout.resolve(
-            setOf(MotionEvent.AXIS_RX, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
+            setOf(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
         )
         assertEquals(MotionEvent.AXIS_RX, layout.rightX)
         assertEquals(MotionEvent.AXIS_RY, layout.rightY)
