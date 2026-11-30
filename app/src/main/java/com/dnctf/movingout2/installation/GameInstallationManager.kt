@@ -119,9 +119,9 @@ internal object SafInstallationPathPolicy {
     fun segments(relativePath: String): List<String>? {
         if (relativePath.isBlank() ||
             relativePath.startsWith('/') ||
-            relativePath.startsWith('\\\\') ||
-            relativePath.contains('\\\\') ||
-            relativePath.contains('\\u0000')
+            relativePath.startsWith('\\') ||
+            relativePath.contains('\\') ||
+            relativePath.contains('\u0000')
         ) return null
 
         val parts = relativePath.split('/')
@@ -132,5 +132,5 @@ internal object SafInstallationPathPolicy {
         segment.isNotBlank() &&
             segment != "." &&
             segment != ".." &&
-            segment.none { it == '/' || it == '\\\\' || it == '\\u0000' }
+            segment.none { it == '/' || it == '\\' || it == '\u0000' }
 }
