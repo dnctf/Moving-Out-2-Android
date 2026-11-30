@@ -54,7 +54,7 @@ class SafGameImporter(
     ): SafGameImportResult {
         val persisted = appContext.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
         if (!persisted) throw IOException("Persisted SAF read permission is missing or revoked.")
-        val source = DocumentFile.fromTreeUri(context, uri)
+        val source = DocumentFile.fromTreeUri(appContext, uri)
             ?: throw IOException("Selected SAF game directory cannot be opened.")
         if (!source.isDirectory || !source.canRead()) throw IOException("Selected SAF game directory is not readable.")
         if (maxExpandedBytes <= 0L || maxEntries <= 0 || maxDepth < 0 || storageReserveBytes < 0L) {
