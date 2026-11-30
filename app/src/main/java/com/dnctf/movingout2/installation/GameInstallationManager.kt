@@ -19,15 +19,16 @@ data class SafInstallationReport(
         architecture == "x86_64" && metadataVersion != null
 }
 
-class GameInstallationManager(private val context: Context) {
+class GameInstallationManager(context: Context) {
+    private val appContext = context.applicationContext
     private val peFiles = listOf("mo2.exe", "GameAssembly.dll", "UnityPlayer.dll", "baselib.dll")
 
     fun validate(uri: Uri): SafInstallationReport {
         val errors = mutableListOf<String>()
         val missing = mutableListOf<String>()
-        val persisted = context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+        val persisted = appContext.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
         if (!persisted) errors += "Persistable SAF read permission is not held (permission may have been revoked)."
-        val root = runCatching { DocumentFile.fromTreeUri(context, uri) }.getOrNull()
+        val root = runCatching { DocumentFile.fromTreeUri(appContext, uri) }.getOrNull()
         if (root == null || !root.isDirectory || !root.canRead()) {
             errors += "Selected tree cannot be opened/read."
             return SafInstallationReport(peFiles + UnityDataDirectoryLocator.metadataFilePath("mo2.exe"), errors, listOf(
@@ -66,7 +67,7 @@ class GameInstallationManager(private val context: Context) {
         val importAnalyses = peFiles.mapNotNull { path ->
             resolved[path]?.let { file ->
                 path to runCatching {
-                    context.contentResolver.openInputStream(file.uri)?.use { stream -> GameBinaryAnalyzer.analyze(stream) }
+                    appContext.contentResolver.openInputStream(file.uri)?.use { stream -> GameBinaryAnalyzer.analyze(stream) }
                         ?: GameBinaryAnalyzer.analyze(byteArrayOf())
                 }.getOrElse { GameBinaryAnalyzer.Analysis(-1, false, emptySet(), listOf(it.message ?: "Import analysis failed")) }
             }
@@ -95,14 +96,41 @@ class GameInstallationManager(private val context: Context) {
     }
 
     private fun read(file: DocumentFile, limit: Int): ByteArray? = runCatching {
-        context.contentResolver.openInputStream(file.uri)?.use { UnityGameProfileDetector.readBounded(it, limit) }
+        appContext.contentResolver.openInputStream(file.uri)?.use { UnityGameProfileDetector.readBounded(it, limit) }
     }.getOrNull()
 
     private fun find(root: DocumentFile, path: String): DocumentFile? = runCatching {
+        val segments = SafInstallationPathPolicy.segments(path) ?: return@runCatching null
         var current = root
-        path.split('/').filter(String::isNotBlank).forEach { segment ->
-            current = current.listFiles().firstOrNull { it.name.equals(segment, ignoreCase = true) } ?: return@runCatching null
+        for (segment in segments) {
+            if (!current.isDirectory || !current.canRead()) return@runCatching null
+            current = current.listFiles().firstOrNull { child ->
+                val childName = child.name
+                childName != null &&
+                    SafInstallationPathPolicy.isSafeSegment(childName) &&
+                    childName.equals(segment, ignoreCase = true)
+            } ?: return@runCatching null
         }
         current
     }.getOrNull()
+}
+
+internal object SafInstallationPathPolicy {
+    fun segments(relativePath: String): List<String>? {
+        if (relativePath.isBlank() ||
+            relativePath.startsWith('/') ||
+            relativePath.startsWith('\\\\') ||
+            relativePath.contains('\\\\') ||
+            relativePath.contains('\\u0000')
+        ) return null
+
+        val parts = relativePath.split('/')
+        return parts.takeIf { segments -> segments.all(::isSafeSegment) }
+    }
+
+    fun isSafeSegment(segment: String): Boolean =
+        segment.isNotBlank() &&
+            segment != "." &&
+            segment != ".." &&
+            segment.none { it == '/' || it == '\\\\' || it == '\\u0000' }
 }
