@@ -21,17 +21,19 @@ data class SafGameImportResult(val gameRoot: File, val copiedBytes: Long, val co
 
 /** Copies a SAF tree into private storage with bounded traversal and rollback-safe activation. */
 class SafGameImporter(
-    private val context: Context,
+    context: Context,
     private val maxExpandedBytes: Long = 16L * 1024L * 1024L * 1024L,
     private val maxEntries: Int = 100_000,
     private val maxDepth: Int = 24,
     private val storageReserveBytes: Long = 128L * 1024L * 1024L
 ) {
+    private val appContext = context.applicationContext
+
     companion object {
         private val importLock = ReentrantLock()
     }
 
-    private val stageDiagnostics = RuntimeStageDiagnostics(context)
+    private val stageDiagnostics = RuntimeStageDiagnostics(appContext)
 
     fun import(
         uri: Uri,
@@ -50,7 +52,7 @@ class SafGameImporter(
         onProgress: (SafGameImportProgress) -> Unit,
         cancelled: () -> Boolean
     ): SafGameImportResult {
-        val persisted = context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+        val persisted = appContext.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
         if (!persisted) throw IOException("Persisted SAF read permission is missing or revoked.")
         val source = DocumentFile.fromTreeUri(context, uri)
             ?: throw IOException("Selected SAF game directory cannot be opened.")
@@ -66,15 +68,15 @@ class SafGameImporter(
         } catch (error: ArithmeticException) {
             throw IOException("SAF import storage requirement overflowed.", error)
         }
-        val availableBefore = runCatching { StatFs(context.filesDir.absolutePath).availableBytes }
+        val availableBefore = runCatching { StatFs(appContext.filesDir.absolutePath).availableBytes }
             .getOrElse { throw IOException("Unable to determine available app storage.", it) }
         if (!safGameImportStorageSatisfied(availableBefore, requiredSpace)) {
             throw IOException("Insufficient app storage. Extraction and reserve require at least ${requiredSpace / (1024 * 1024)} MiB free.")
         }
 
-        val target = File(context.filesDir, "game_data")
-        val staging = File(context.filesDir, "game_data.importing")
-        val backup = File(context.filesDir, "game_data.previous")
+        val target = File(appContext.filesDir, "game_data")
+        val staging = File(appContext.filesDir, "game_data.importing")
+        val backup = File(appContext.filesDir, "game_data.previous")
         recoverSafGameImport(target, backup) { candidate ->
             val report = InstallationValidator().validate(candidate)
             report.status == InstallationStatus.VALID &&
@@ -91,7 +93,7 @@ class SafGameImporter(
         try {
             copyDirectory(source, staging, 0, counters, totalBytes, onProgress, cancelled, visitedDirectories)
             if (cancelled()) throw IOException("Game import cancelled.")
-            val availableAfterCopy = StatFs(context.filesDir.absolutePath).availableBytes
+            val availableAfterCopy = StatFs(appContext.filesDir.absolutePath).availableBytes
             if (!safGameImportStorageSatisfied(availableAfterCopy, storageReserveBytes)) {
                 throw IOException("SAF game import aborted: free storage fell below the configured reserve.")
             }
@@ -203,7 +205,7 @@ class SafGameImporter(
                 if (!output.mkdirs() && !output.isDirectory) throw IOException("Unable to create game directory: $name")
                 copyDirectory(child, output, depth + 1, counters, totalBytes, progress, cancelled, visitedDirectories)
             } else if (child.isFile) {
-                val input = context.contentResolver.openInputStream(child.uri)
+                val input = appContext.contentResolver.openInputStream(child.uri)
                     ?: throw IOException("Unable to read SAF file: $name")
                 input.use { stream ->
                     FileOutputStream(output).use { out ->
@@ -217,7 +219,7 @@ class SafGameImporter(
                             }
                             if (nextBytes > maxExpandedBytes) throw IOException("SAF game copy exceeded the $maxExpandedBytes byte expansion limit.")
                             if (nextBytes - counters[3] >= 4L * 1024L * 1024L) {
-                                val available = StatFs(context.filesDir.absolutePath).availableBytes
+                                val available = StatFs(appContext.filesDir.absolutePath).availableBytes
                                 if (!safGameImportStorageSatisfied(available, storageReserveBytes)) {
                                     throw IOException("SAF game copy stopped: free storage fell below the configured reserve.")
                                 }
