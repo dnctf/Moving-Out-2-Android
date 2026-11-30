@@ -54,6 +54,22 @@ class PhysicalGamepadNormalizerTest {
         assertEquals(MotionEvent.AXIS_Z, fallback.rightX); assertEquals(MotionEvent.AXIS_RZ, fallback.rightY)
         assertEquals(MotionEvent.AXIS_BRAKE, fallback.leftTrigger); assertEquals(MotionEvent.AXIS_GAS, fallback.rightTrigger)
     }
+    @Test fun missingMotionRangeMetadataDefaultsToAndroidStandardRightStickPair() {
+        val layout = PhysicalGamepadAxisLayout.resolve(emptySet())
+        assertEquals(MotionEvent.AXIS_RX, layout.rightX)
+        assertEquals(MotionEvent.AXIS_RY, layout.rightY)
+        assertEquals(MotionEvent.AXIS_LTRIGGER, layout.leftTrigger)
+        assertEquals(MotionEvent.AXIS_RTRIGGER, layout.rightTrigger)
+    }
+
+    @Test fun completeLegacyPairIsUsedOnlyWhenStandardPairIsUnavailable() {
+        val layout = PhysicalGamepadAxisLayout.resolve(
+            setOf(MotionEvent.AXIS_RX, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
+        )
+        assertEquals(MotionEvent.AXIS_RX, layout.rightX)
+        assertEquals(MotionEvent.AXIS_RY, layout.rightY)
+    }
+
     @Test fun hybridTriggerAxesAreResolvedIndependently() {
         val leftStandardRightLegacy = PhysicalGamepadAxisLayout.resolve(
             setOf(MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_GAS)

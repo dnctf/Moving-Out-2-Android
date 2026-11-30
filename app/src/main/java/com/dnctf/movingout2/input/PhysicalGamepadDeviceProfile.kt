@@ -20,10 +20,11 @@ data class PhysicalGamepadAxisLayout(
             // (or Z with RY) on partially advertised/vendor-specific devices.
             val standardRight = MotionEvent.AXIS_RX in axes && MotionEvent.AXIS_RY in axes
             val legacyRight = MotionEvent.AXIS_Z in axes && MotionEvent.AXIS_RZ in axes
-            val useStandard = standardRight || (!legacyRight &&
-                (MotionEvent.AXIS_RX in axes || MotionEvent.AXIS_RY in axes))
-            val rightX = if (useStandard) MotionEvent.AXIS_RX else MotionEvent.AXIS_Z
-            val rightY = if (useStandard) MotionEvent.AXIS_RY else MotionEvent.AXIS_RZ
+            // Prefer a complete advertised pair. If neither pair is complete, or metadata is
+            // unavailable, keep Android's standard RX/RY mapping rather than guessing Z/RZ.
+            val useLegacy = !standardRight && legacyRight
+            val rightX = if (useLegacy) MotionEvent.AXIS_Z else MotionEvent.AXIS_RX
+            val rightY = if (useLegacy) MotionEvent.AXIS_RZ else MotionEvent.AXIS_RY
 
             // Trigger axes are independent controls, unlike a 2D stick pair. Resolve
             // each side independently so hybrid vendor layouts (LTRIGGER + GAS, etc.)
