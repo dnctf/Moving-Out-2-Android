@@ -70,6 +70,14 @@ class PhysicalGamepadNormalizerTest {
         assertEquals(MotionEvent.AXIS_RY, layout.rightY)
     }
 
+    @Test fun unadvertisedTriggersDefaultToAndroidStandardAxesWhenOtherAxesExist() {
+        val layout = PhysicalGamepadAxisLayout.resolve(
+            setOf(MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_RX, MotionEvent.AXIS_RY)
+        )
+        assertEquals(MotionEvent.AXIS_LTRIGGER, layout.leftTrigger)
+        assertEquals(MotionEvent.AXIS_RTRIGGER, layout.rightTrigger)
+    }
+
     @Test fun hybridTriggerAxesAreResolvedIndependently() {
         val leftStandardRightLegacy = PhysicalGamepadAxisLayout.resolve(
             setOf(MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_GAS)
