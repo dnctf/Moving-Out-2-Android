@@ -4,6 +4,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RuntimeInputBridgeTest {
+    private class FakeClock(var nowMs: Long = 1_000L) {
+        fun advanceBy(deltaMs: Long) { nowMs += deltaMs }
+    }
+
     private class FakeTransport : XInputTransport {
         var initialized = false
         var lastPlayer = -1
@@ -84,7 +88,8 @@ class RuntimeInputBridgeTest {
         assertTrue(bridge.capabilities.nativeSharedMemoryAvailable)
         assertTrue(bridge.capabilities.transportInitialized)
         assertFalse(bridge.capabilities.runtimeConnectionConfirmed)
-        bridge.setNativeRuntimeConnected(true)
+        fake.readerHeartbeat = 1L
+        assertTrue(bridge.refreshRuntimeConnectionFromReader())
         assertEquals(InputBridgeStatus.BRIDGE_CONNECTED, bridge.status)
         bridge.destroy()
         assertEquals(InputBridgeStatus.BRIDGE_UNSUPPORTED, bridge.status)
@@ -115,7 +120,8 @@ class RuntimeInputBridgeTest {
         val fake = FakeTransport().apply { readerHeartbeat = 41L }
         val bridge = RuntimeInputBridge(fake)
         assertTrue(bridge.initialize("/tmp/input.shm"))
-        bridge.setNativeRuntimeConnected(true)
+        fake.readerHeartbeat = 42L
+        assertTrue(bridge.refreshRuntimeConnectionFromReader())
         assertEquals(InputBridgeStatus.BRIDGE_CONNECTED, bridge.status)
 
         bridge.beginRuntimeSession()
@@ -163,7 +169,7 @@ class RuntimeInputBridgeTest {
         assertEquals(InputBridgeStatus.BRIDGE_CONNECTED, bridge.status)
 
         // The supervisor calls this when the target process exits or the monitor is stopped.
-        bridge.setNativeRuntimeConnected(false)
+        bridge.endRuntimeSession()
         assertEquals(InputBridgeStatus.BRIDGE_READY_WAITING_RUNTIME, bridge.status)
         assertTrue(bridge.isInitialized())
         assertTrue(bridge.isNativeAvailable())
@@ -215,6 +221,48 @@ class RuntimeInputBridgeTest {
         assertFalse(bridge.refreshRuntimeConnectionFromReader())
         assertEquals(InputBridgeStatus.BRIDGE_UNSUPPORTED, bridge.status)
         assertFalse(bridge.capabilities.runtimeConnectionConfirmed)
+    }
+
+    @Test fun unchangedNonZeroHeartbeatExpiresAndDropsConnectedStatus() {
+        val clock = FakeClock()
+        val fake = FakeTransport()
+        val bridge = RuntimeInputBridge(fake) { clock.nowMs }
+        assertTrue(bridge.initialize("/tmp/input.shm"))
+
+        fake.readerHeartbeat = 1L
+        clock.advanceBy(200L)
+        assertTrue(bridge.refreshRuntimeConnectionFromReader())
+        assertEquals(InputBridgeStatus.BRIDGE_CONNECTED, bridge.status)
+
+        clock.advanceBy(RuntimeInputBridge.READER_HEARTBEAT_STALE_TIMEOUT_MS + 1L)
+        assertFalse(bridge.refreshRuntimeConnectionFromReader())
+        assertEquals(InputBridgeStatus.BRIDGE_READY_WAITING_RUNTIME, bridge.status)
+        assertFalse(bridge.capabilities.runtimeConnectionConfirmed)
+
+        // A later counter advance is fresh evidence and reconnects the reader.
+        fake.readerHeartbeat = 2L
+        clock.advanceBy(200L)
+        assertTrue(bridge.refreshRuntimeConnectionFromReader())
+        assertEquals(InputBridgeStatus.BRIDGE_CONNECTED, bridge.status)
+    }
+
+    @Test fun advancingHeartbeatRefreshesTheFreshnessWindow() {
+        val clock = FakeClock()
+        val fake = FakeTransport()
+        val bridge = RuntimeInputBridge(fake) { clock.nowMs }
+        assertTrue(bridge.initialize("/tmp/input.shm"))
+
+        fake.readerHeartbeat = 1L
+        clock.advanceBy(200L)
+        assertTrue(bridge.refreshRuntimeConnectionFromReader())
+
+        clock.advanceBy(1_000L)
+        fake.readerHeartbeat = 2L
+        assertTrue(bridge.refreshRuntimeConnectionFromReader())
+
+        clock.advanceBy(1_000L)
+        assertTrue(bridge.refreshRuntimeConnectionFromReader())
+        assertEquals(InputBridgeStatus.BRIDGE_CONNECTED, bridge.status)
     }
 
     @Test fun neutralizationIsIdempotentAfterBridgeDestroy() {

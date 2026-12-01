@@ -26,10 +26,14 @@ data class RuntimeInputCapabilities(
     val status: InputBridgeStatus
 )
 
-class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTransport()) {
+class RuntimeInputBridge(
+    private val transport: XInputTransport = NativeXInputTransport(),
+    private val monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L }
+) {
     @Volatile private var runtimeSessionActive = false
     @Volatile private var lastReaderHeartbeat = 0L
     @Volatile private var readerBaselineReady = false
+    @Volatile private var lastReaderHeartbeatAtMs = 0L
     @Volatile var status = InputBridgeStatus.BRIDGE_UNSUPPORTED
         private set
     val capabilities: RuntimeInputCapabilities get() = RuntimeInputCapabilities(
@@ -39,6 +43,7 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
         status = status
     )
 
+    @Synchronized
     fun initialize(shmFilePath: String): Boolean {
         // Reinitialization starts disconnected even if this bridge represented an older session.
         runtimeSessionActive = false
@@ -47,6 +52,7 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
         val baseline = if (initialized) transport.readReaderHeartbeat() else null
         readerBaselineReady = baseline != null
         lastReaderHeartbeat = baseline ?: 0L
+        lastReaderHeartbeatAtMs = monotonicClockMs()
         updateStatus()
         return initialized
     }
@@ -56,6 +62,7 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
      * process heartbeat cannot make a newly launched session appear connected.
      * Callers must use process/reader evidence, never APK or shared-file presence.
      */
+    @Synchronized
     fun beginRuntimeSession() {
         runtimeSessionActive = false
         val baseline = if (transport.isNativeAvailable() && transport.isInitialized()) {
@@ -65,11 +72,14 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
         }
         readerBaselineReady = baseline != null
         lastReaderHeartbeat = baseline ?: 0L
+        lastReaderHeartbeatAtMs = monotonicClockMs()
         updateStatus()
     }
 
-    fun setNativeRuntimeConnected(connected: Boolean) {
-        runtimeSessionActive = connected
+    /** Ends the supervised session without allowing callers to fabricate reader connectivity. */
+    @Synchronized
+    fun endRuntimeSession() {
+        runtimeSessionActive = false
         updateStatus()
     }
 
@@ -78,10 +88,12 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
      * The DLL increments this shared counter from XInput entry points; process startup alone
      * intentionally leaves the status in BRIDGE_READY_WAITING_RUNTIME.
      */
+    @Synchronized
     fun refreshRuntimeConnectionFromReader(): Boolean {
         if (!transport.isNativeAvailable() || !transport.isInitialized()) {
             runtimeSessionActive = false
             readerBaselineReady = false
+            lastReaderHeartbeatAtMs = 0L
             updateStatus()
             return false
         }
@@ -91,12 +103,15 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
             // baseline and then a subsequent counter change before reconnecting.
             runtimeSessionActive = false
             readerBaselineReady = false
+            lastReaderHeartbeatAtMs = 0L
             updateStatus()
             return false
         }
+        val nowMs = monotonicClockMs()
         if (!readerBaselineReady) {
             // The first successful sample after a missing baseline is not proof of activity.
             lastReaderHeartbeat = heartbeat
+            lastReaderHeartbeatAtMs = nowMs
             readerBaselineReady = true
             runtimeSessionActive = false
             updateStatus()
@@ -104,8 +119,11 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
         }
         if (heartbeat != lastReaderHeartbeat) {
             lastReaderHeartbeat = heartbeat
+            lastReaderHeartbeatAtMs = nowMs
             runtimeSessionActive = heartbeat != 0L
-        } else if (heartbeat == 0L) {
+        } else if (heartbeat == 0L || isHeartbeatStale(nowMs)) {
+            // A non-zero counter proves only a past read. If it stops advancing, drop the
+            // connected claim rather than retaining stale evidence for the rest of the process.
             runtimeSessionActive = false
         }
         updateStatus()
@@ -163,13 +181,19 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
         return success
     }
 
+    @Synchronized
     fun destroy() {
         transport.destroy()
         runtimeSessionActive = false
         lastReaderHeartbeat = 0L
         readerBaselineReady = false
+        lastReaderHeartbeatAtMs = 0L
         status = InputBridgeStatus.BRIDGE_UNSUPPORTED
     }
+
+    private fun isHeartbeatStale(nowMs: Long): Boolean =
+        nowMs < lastReaderHeartbeatAtMs ||
+            nowMs - lastReaderHeartbeatAtMs > READER_HEARTBEAT_STALE_TIMEOUT_MS
     fun isNativeAvailable() = transport.isNativeAvailable()
     fun isInitialized() = transport.isInitialized()
 
@@ -182,6 +206,8 @@ class RuntimeInputBridge(private val transport: XInputTransport = NativeXInputTr
     }
 
     companion object {
+        const val READER_HEARTBEAT_STALE_TIMEOUT_MS = 1_500L
+
         /** Select one coherent 2D stick vector; virtual input wins equal-magnitude ties. */
         private fun dominantStick(vx: Float, vy: Float, px: Float, py: Float): Pair<Float, Float> {
             val virtual = safeAxis(vx) to safeAxis(vy)
