@@ -29,15 +29,15 @@ data class PhysicalGamepadAxisLayout(
             // Trigger axes are independent controls, unlike a 2D stick pair. Resolve
             // each side independently so hybrid vendor layouts (LTRIGGER + GAS, etc.)
             // do not silently drop an advertised trigger.
-            val leftTrigger = if (MotionEvent.AXIS_LTRIGGER in axes) {
-                MotionEvent.AXIS_LTRIGGER
-            } else {
-                MotionEvent.AXIS_BRAKE
+            val leftTrigger = when {
+                MotionEvent.AXIS_LTRIGGER in axes -> MotionEvent.AXIS_LTRIGGER
+                MotionEvent.AXIS_BRAKE in axes -> MotionEvent.AXIS_BRAKE
+                else -> MotionEvent.AXIS_LTRIGGER
             }
-            val rightTrigger = if (MotionEvent.AXIS_RTRIGGER in axes) {
-                MotionEvent.AXIS_RTRIGGER
-            } else {
-                MotionEvent.AXIS_GAS
+            val rightTrigger = when {
+                MotionEvent.AXIS_RTRIGGER in axes -> MotionEvent.AXIS_RTRIGGER
+                MotionEvent.AXIS_GAS in axes -> MotionEvent.AXIS_GAS
+                else -> MotionEvent.AXIS_RTRIGGER
             }
 
             return PhysicalGamepadAxisLayout(
