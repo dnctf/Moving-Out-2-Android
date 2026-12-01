@@ -127,7 +127,7 @@ class RuntimeInputBridgeTest {
         bridge.beginRuntimeSession()
         assertEquals(InputBridgeStatus.BRIDGE_READY_WAITING_RUNTIME, bridge.status)
         assertFalse(bridge.refreshRuntimeConnectionFromReader())
-        fake.readerHeartbeat = 42L
+        fake.readerHeartbeat = 43L
         assertTrue(bridge.refreshRuntimeConnectionFromReader())
         assertEquals(InputBridgeStatus.BRIDGE_CONNECTED, bridge.status)
     }
