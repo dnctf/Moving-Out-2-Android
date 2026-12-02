@@ -304,6 +304,24 @@ class WineSessionSupervisor(
         // Setup input IPC & DLLs
         try {
             deployXInputDlls()
+            if (options.useDxvk) {
+                val deployedDxvk = RuntimeDllDeployment.deployDxvk(
+                    bundleRoot,
+                    File(prefix, "drive_c/windows/system32")
+                )
+                diagnostics.record(RuntimeDiagnostic(
+                    RuntimeDiagnostic.Severity.INFO,
+                    "dxvk-deployment",
+                    "Deployed and revalidated native DXVK DLLs into Wine system32: " +
+                        deployedDxvk.joinToString { "${it.name}(${it.length()} bytes)" }
+                ))
+            } else {
+                diagnostics.record(RuntimeDiagnostic(
+                    RuntimeDiagnostic.Severity.WARNING,
+                    "dxvk-deployment",
+                    "DXVK disabled by launch profile; Wine will use its builtin D3D11 implementation."
+                ))
+            }
             configureWinePrefixRegistry()
         } catch (error: Exception) {
             diagnostics.record(RuntimeDiagnostic(RuntimeDiagnostic.Severity.ERROR, "supervisor", "Wine prefix DLL deployment failed: ${error.message}"))
