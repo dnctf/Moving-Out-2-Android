@@ -23,13 +23,16 @@ data class RuntimeInputCapabilities(
     val nativeSharedMemoryAvailable: Boolean,
     val transportInitialized: Boolean,
     val runtimeConnectionConfirmed: Boolean,
-    val status: InputBridgeStatus
+    val status: InputBridgeStatus,
+    val adapterId: String = "mo2x-wine-xinput",
+    val runtimeTarget: String = "Wine x86_64 XInput DLL (MO2X shared memory)",
+    val detail: String = "Runtime input capability has not been probed."
 )
 
 class RuntimeInputBridge(
     private val transport: XInputTransport = NativeXInputTransport(),
     private val monotonicClockMs: () -> Long = { System.nanoTime() / 1_000_000L }
-) {
+) : XInputRuntimeAdapter {
     @Volatile private var runtimeSessionActive = false
     @Volatile private var lastReaderHeartbeat = 0L
     @Volatile private var readerBaselineReady = false
@@ -40,7 +43,21 @@ class RuntimeInputBridge(
         nativeSharedMemoryAvailable = transport.isNativeAvailable(),
         transportInitialized = transport.isInitialized(),
         runtimeConnectionConfirmed = status == InputBridgeStatus.BRIDGE_CONNECTED,
-        status = status
+        status = status,
+        adapterId = XInputRuntimeAdapter.ADAPTER_ID,
+        runtimeTarget = "Wine x86_64 XInput DLL (MO2X shared memory)",
+        detail = when (status) {
+            InputBridgeStatus.BRIDGE_CONNECTED ->
+                "Wine XInput DLL reader heartbeat is advancing; game input is not independently verified."
+            InputBridgeStatus.BRIDGE_READY_WAITING_RUNTIME ->
+                "MO2X shared memory is initialized; waiting for a fresh Wine XInput DLL reader heartbeat."
+            InputBridgeStatus.BRIDGE_UNSUPPORTED ->
+                if (!transport.isNativeAvailable()) {
+                    "JNI shared-memory transport is unavailable; Android cannot inject a global virtual gamepad."
+                } else {
+                    "Native MO2X transport is not initialized for a supervised Wine session."
+                }
+        }
     )
 
     @Synchronized
@@ -130,7 +147,7 @@ class RuntimeInputBridge(
         return status == InputBridgeStatus.BRIDGE_CONNECTED
     }
 
-    fun packet(virtualState: ControllerState, physicalState: ControllerState = ControllerState(), merge: Boolean = true): XInputPacket {
+    override fun packet(virtualState: ControllerState, physicalState: ControllerState = ControllerState(), merge: Boolean = true): XInputPacket {
         val state = if (merge) {
             val left = dominantStick(virtualState.leftX, virtualState.leftY, physicalState.leftX, physicalState.leftY)
             val right = dominantStick(virtualState.rightX, virtualState.rightY, physicalState.rightX, physicalState.rightY)
@@ -161,17 +178,17 @@ class RuntimeInputBridge(
         )
     }
 
-    fun send(playerIndex: Int, state: ControllerState, connected: Boolean = true): Boolean =
+    override fun send(playerIndex: Int, state: ControllerState, connected: Boolean = true): Boolean =
         transport.writePacket(playerIndex, connected, packet(state, merge = false).serializeLittleEndian())
 
-    fun sendCombined(playerIndex: Int, virtualState: ControllerState, physicalState: ControllerState, connected: Boolean = true): Boolean =
+    override fun sendCombined(playerIndex: Int, virtualState: ControllerState, physicalState: ControllerState, connected: Boolean = true): Boolean =
         transport.writePacket(playerIndex, connected, packet(virtualState, physicalState, merge = true).serializeLittleEndian())
 
-    fun disconnectPlayer(playerIndex: Int): Boolean =
+    override fun disconnectPlayer(playerIndex: Int): Boolean =
         transport.writePacket(playerIndex, false, ByteArray(XInputTransport.PACKET_SIZE_BYTES))
 
     /** Idempotent teardown: an already-destroyed bridge is neutralized successfully. */
-    fun neutralizeAllPlayers(): Boolean {
+    override fun neutralizeAllPlayers(): Boolean {
         if (!transport.isInitialized()) return true
         var success = true
         for (player in 0 until XInputTransport.MAX_PLAYERS) {
@@ -182,7 +199,7 @@ class RuntimeInputBridge(
     }
 
     @Synchronized
-    fun destroy() {
+    override fun destroy() {
         transport.destroy()
         runtimeSessionActive = false
         lastReaderHeartbeat = 0L

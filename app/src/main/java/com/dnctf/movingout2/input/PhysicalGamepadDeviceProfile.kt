@@ -57,11 +57,13 @@ data class PhysicalGamepadAxisLayout(
 /**
  * Matches complete Android input sources rather than shared source-class bits.
  * A keyboard also carries SOURCE_CLASS_BUTTON, so a non-zero bitwise intersection
- * with SOURCE_GAMEPAD is not sufficient to identify a game controller.
+ * with SOURCE_GAMEPAD is not sufficient to identify a game controller. D-pad-only devices are
+ * also accepted using their complete SOURCE_DPAD mask.
  */
 internal fun isGameControllerSource(sources: Int): Boolean =
     (sources and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
-        (sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+        (sources and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK ||
+        (sources and InputDevice.SOURCE_DPAD) == InputDevice.SOURCE_DPAD
 
 data class PhysicalGamepadDeviceProfile(
     val deviceId: Int,

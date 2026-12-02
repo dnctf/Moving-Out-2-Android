@@ -48,12 +48,13 @@ The repository is MIT licensed. No code was copied; the current project uses a d
 The current input path is:
 
 `VirtualControllerView / PhysicalGamepadManager
-  -> ControllerInputCoordinator
-  -> RuntimeInputBridge
+  -> ControllerInputCoordinator (canonical ControllerState)
+  -> XInputRuntimeAdapter contract
+  -> RuntimeInputBridge (MO2X implementation)
   -> MO2X shared memory
-  -> Wine XInput DLL`
+  -> Wine x86_64 XInput DLL`
 
-The project does not currently expose a game-owned SDL input API. Android's stock input dispatch cannot inject a virtual gamepad globally into another process. The Wine XInput adapter is project-specific IPC and is only considered connected after the native DLL reader heartbeat advances.
+The project does not currently expose a game-owned SDL input API. Android's stock input dispatch cannot inject a virtual gamepad globally into another process. The `XInputRuntimeAdapter` contract is intentionally explicit about the only implemented target: `mo2x-wine-xinput`, backed by the native MO2X shared-memory transport and this project's Wine x86_64 XInput DLL. Its capability report distinguishes unsupported native transport, initialized/waiting state, and a fresh DLL-reader heartbeat. That heartbeat confirms the XInput reader path only; it does not independently prove that Unity consumed input or that gameplay is working. There is no SDL, Android-global, generic Unity, or arbitrary Wine adapter in this repository yet.
 
 The virtual controller is currently presented in the launcher's controller-test dialog. It is not yet composited over a live game surface. A production in-game overlay requires a supported rendering/window host for the Wine process and lifecycle coordination with that host.
 

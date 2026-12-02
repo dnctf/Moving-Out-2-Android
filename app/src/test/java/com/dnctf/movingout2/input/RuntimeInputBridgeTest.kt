@@ -79,6 +79,19 @@ class RuntimeInputBridgeTest {
         assertEquals(0.toShort(), packet.thumbLY)
         assertEquals(178.toByte(), packet.leftTrigger)
     }
+    @Test fun adapterCapabilitiesIdentifyTheOnlyImplementedRuntimePath() {
+        val unavailable = FakeTransport().apply { nativeAvailable = false }
+        val adapter: XInputRuntimeAdapter = RuntimeInputBridge(unavailable)
+        val capabilities = adapter.capabilities
+
+        assertEquals("mo2x-wine-xinput", capabilities.adapterId)
+        assertEquals("Wine x86_64 XInput DLL (MO2X shared memory)", capabilities.runtimeTarget)
+        assertEquals(InputBridgeStatus.BRIDGE_UNSUPPORTED, capabilities.status)
+        assertFalse(capabilities.nativeSharedMemoryAvailable)
+        assertFalse(capabilities.runtimeConnectionConfirmed)
+        assertTrue(capabilities.detail.contains("Android cannot inject a global virtual gamepad"))
+    }
+
     @Test fun bridgeStatusNeverClaimsRuntimeConnectedWithoutTransport() {
         val fake = FakeTransport()
         val bridge = RuntimeInputBridge(fake)

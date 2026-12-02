@@ -117,6 +117,7 @@ class PhysicalGamepadNormalizerTest {
         assertFalse(isGameControllerSource(InputDevice.SOURCE_TOUCHSCREEN))
         assertTrue(isGameControllerSource(InputDevice.SOURCE_GAMEPAD))
         assertTrue(isGameControllerSource(InputDevice.SOURCE_JOYSTICK))
+        assertTrue(isGameControllerSource(InputDevice.SOURCE_DPAD))
         assertTrue(isGameControllerSource(InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK))
     }
 

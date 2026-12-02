@@ -5,7 +5,7 @@ package com.dnctf.movingout2.input
  * with touch; additional devices receive independent XInput player slots 1..3.
  */
 class ControllerInputCoordinator(
-    private val bridge: RuntimeInputBridge,
+    private val bridge: XInputRuntimeAdapter,
     initialProfile: ControllerProfile = ControllerProfile.presets.first()
 ) {
     private var touchState = ControllerState()
