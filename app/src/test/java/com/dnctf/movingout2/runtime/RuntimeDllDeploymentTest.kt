@@ -55,6 +55,7 @@ class RuntimeDllDeploymentTest {
         buffer.putShort(1)
         buffer.position(0x80 + 20)
         buffer.putShort(0xF0.toShort())
+        buffer.position(0x80 + 24)
         buffer.putShort(0x20b.toShort())
         return bytes
     }
