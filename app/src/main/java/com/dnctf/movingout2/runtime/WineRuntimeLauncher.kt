@@ -184,7 +184,7 @@ class WineRuntimeLauncher(
                     break
                 }
             }
-            inputBridge.setNativeRuntimeConnected(false)
+            inputBridge.endRuntimeSession()
             val finalStatus = inputBridge.status
             if (finalStatus != previous) {
                 diagnostics.record(RuntimeDiagnostic(
