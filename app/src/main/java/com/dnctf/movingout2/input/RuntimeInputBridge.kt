@@ -39,7 +39,7 @@ class RuntimeInputBridge(
     @Volatile private var lastReaderHeartbeatAtMs = 0L
     @Volatile var status = InputBridgeStatus.BRIDGE_UNSUPPORTED
         private set
-    val capabilities: RuntimeInputCapabilities get() = RuntimeInputCapabilities(
+    override val capabilities: RuntimeInputCapabilities get() = RuntimeInputCapabilities(
         nativeSharedMemoryAvailable = transport.isNativeAvailable(),
         transportInitialized = transport.isInitialized(),
         runtimeConnectionConfirmed = status == InputBridgeStatus.BRIDGE_CONNECTED,
@@ -147,7 +147,7 @@ class RuntimeInputBridge(
         return status == InputBridgeStatus.BRIDGE_CONNECTED
     }
 
-    override fun packet(virtualState: ControllerState, physicalState: ControllerState = ControllerState(), merge: Boolean = true): XInputPacket {
+    override fun packet(virtualState: ControllerState, physicalState: ControllerState, merge: Boolean): XInputPacket {
         val state = if (merge) {
             val left = dominantStick(virtualState.leftX, virtualState.leftY, physicalState.leftX, physicalState.leftY)
             val right = dominantStick(virtualState.rightX, virtualState.rightY, physicalState.rightX, physicalState.rightY)
@@ -178,10 +178,10 @@ class RuntimeInputBridge(
         )
     }
 
-    override fun send(playerIndex: Int, state: ControllerState, connected: Boolean = true): Boolean =
+    override fun send(playerIndex: Int, state: ControllerState, connected: Boolean): Boolean =
         transport.writePacket(playerIndex, connected, packet(state, merge = false).serializeLittleEndian())
 
-    override fun sendCombined(playerIndex: Int, virtualState: ControllerState, physicalState: ControllerState, connected: Boolean = true): Boolean =
+    override fun sendCombined(playerIndex: Int, virtualState: ControllerState, physicalState: ControllerState, connected: Boolean): Boolean =
         transport.writePacket(playerIndex, connected, packet(virtualState, physicalState, merge = true).serializeLittleEndian())
 
     override fun disconnectPlayer(playerIndex: Int): Boolean =

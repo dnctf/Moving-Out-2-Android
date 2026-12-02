@@ -76,6 +76,35 @@ class VirtualControllerEngineTest {
         assertTrue(engine.snapshot().buttons.isEmpty())
     }
 
+    @Test fun independentPointersCanHoldDpadButtonAndBothSticksSimultaneously() {
+        val engine = VirtualControllerEngine()
+        assertTrue(engine.claimButton(1, ControllerButton.A))
+        assertTrue(engine.claimDpad(2, setOf(ControllerButton.UP, ControllerButton.RIGHT)))
+        assertTrue(engine.claimStick(3, rightStick = false))
+        assertTrue(engine.claimStick(4, rightStick = true))
+        engine.moveStick(3, 70f, 0f, 100f, rightStick = false)
+        engine.moveStick(4, 0f, -80f, 100f, rightStick = true)
+
+        val active = engine.snapshot()
+        assertEquals(setOf(ControllerButton.A, ControllerButton.UP, ControllerButton.RIGHT), active.buttons)
+        assertTrue(active.leftX > 0f)
+        assertTrue(active.rightY < 0f)
+
+        // Releasing one finger must not release the other three independent controls.
+        engine.releasePointer(3)
+        val afterLeftRelease = engine.snapshot()
+        assertEquals(active.buttons, afterLeftRelease.buttons)
+        assertEquals(0f, afterLeftRelease.leftX, 0f)
+        assertTrue(afterLeftRelease.rightY < 0f)
+        assertTrue(engine.ownsDpad(2))
+
+        engine.releasePointer(2)
+        assertEquals(setOf(ControllerButton.A), engine.snapshot().buttons)
+        assertTrue(engine.snapshot().rightY < 0f)
+        engine.releaseAll()
+        assertEquals(VirtualControllerEngine.State(), engine.snapshot())
+    }
+
     @Test fun dpadPointerOwnsOneControlGroupAndReleasesOnCancel() {
         val engine = VirtualControllerEngine()
         assertTrue(engine.claimDpad(31, setOf(ControllerButton.LEFT, ControllerButton.UP)))
