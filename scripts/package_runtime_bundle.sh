@@ -18,8 +18,8 @@ check_elf(){ local f="$1" machine="$2"; command -v readelf >/dev/null || { echo 
 check_elf "$BOX64" "AArch64"
 check_elf "$WINE_DIR/bin/wine64" "Advanced Micro Devices X86-64"
 check_elf "$WINE_DIR/bin/wineserver" "Advanced Micro Devices X86-64"
-check_elf_shared "$NTDLL_SO" "Advanced Micro Devices X86-64"
 check_elf_shared(){ check_elf "$1" "$2"; readelf -h "$1" | grep -Eq "Type:.*DYN" || { echo "Not an ELF shared object: $1" >&2; exit 1; }; }
+check_elf_shared "$NTDLL_SO" "Advanced Micro Devices X86-64"
 if [[ -n "$TURNIP_SO" ]]; then check_elf_shared "$TURNIP_SO" "AArch64"; fi
 check_guest_libs(){
   local count
