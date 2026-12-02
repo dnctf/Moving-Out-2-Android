@@ -35,7 +35,9 @@ class RuntimeManifestParserTest {
   put("box64","box64/bin/box64","box64")
   put("wine64","wine/bin/wine64","wine64")
   put("wineserver","wine/bin/wineserver","server")
-  val lib=File(root,"wine/lib/wine");lib.mkdirs();File(lib,"module.so").writeText("module")
+  val lib=File(root,"wine/lib/wine");lib.mkdirs()
+  File(lib,"module.so").writeBytes(x64SharedElf())
+  File(lib,"x86_64-unix/ntdll.so").apply { parentFile.mkdirs(); writeBytes(x64SharedElf()) }
   components.put("wineLib",JSONObject().put("included",true).put("path","wine/lib/wine").put("sha256",hashDir(lib)).put("abi","DIRECTORY_SHA256_X86_64"))
   val glibc=File(root,"wine/lib/x86_64-linux-gnu");glibc.mkdirs()
   File(glibc,"libc.so.6").writeBytes(x64SharedElf())
@@ -67,6 +69,33 @@ class RuntimeManifestParserTest {
  }
  private fun hashDir(dir:File):String{val listing=StringBuilder();dir.walkTopDown().filter{it.isFile}.sortedBy{it.relativeTo(dir).invariantSeparatorsPath}.forEach{f->listing.append(sha(f)).append("  ./").append(f.relativeTo(dir).invariantSeparatorsPath).append('\n')};val d=MessageDigest.getInstance("SHA-256");d.update(listing.toString().toByteArray(Charsets.UTF_8));return d.digest().joinToString(""){"%02x".format(it)}}
  @Test fun acceptsValidBundleWithAndWithoutTurnip(){val a=fixture();assertTrue(RuntimeManifestParser().validate(a).errors.toString(),RuntimeManifestParser().validate(a).valid);a.deleteRecursively();val b=fixture(true);assertTrue(RuntimeManifestParser().validate(b).errors.toString(),RuntimeManifestParser().validate(b).valid);b.deleteRecursively()}
+ @Test fun rejectsMissingNtdllEvenWhenWineDirectoryHashMatches(){
+  val root=fixture()
+  val lib=File(root,"wine/lib/wine")
+  File(lib,"x86_64-unix/ntdll.so").delete()
+  val manifest=JSONObject(File(root,"runtime-manifest.json").readText())
+  manifest.getJSONObject("components").getJSONObject("wineLib").put("sha256",hashDir(lib))
+  File(root,"runtime-manifest.json").writeText(manifest.toString())
+  val result=RuntimeManifestParser().validate(root)
+  assertFalse(result.valid)
+  assertTrue(result.errors.any{it.contains("ntdll.so") && it.contains("missing or empty")})
+  root.deleteRecursively()
+ }
+ @Test fun rejectsWrongArchitectureNtdllEvenWhenWineDirectoryHashMatches(){
+  val root=fixture()
+  val lib=File(root,"wine/lib/wine")
+  val ntdll=File(lib,"x86_64-unix/ntdll.so")
+  val wrongArchitecture=x64SharedElf()
+  ByteBuffer.wrap(wrongArchitecture).order(ByteOrder.LITTLE_ENDIAN).putShort(18,183.toShort())
+  ntdll.writeBytes(wrongArchitecture)
+  val manifest=JSONObject(File(root,"runtime-manifest.json").readText())
+  manifest.getJSONObject("components").getJSONObject("wineLib").put("sha256",hashDir(lib))
+  File(root,"runtime-manifest.json").writeText(manifest.toString())
+  val result=RuntimeManifestParser().validate(root)
+  assertFalse(result.valid)
+  assertTrue(result.errors.any{it.contains("ntdll.so") && it.contains("ELF64 x86-64 shared")})
+  root.deleteRecursively()
+ }
  @Test fun rejectsMissingGuestGlibcComponent(){
   val root=fixture()
   val json=JSONObject(File(root,"runtime-manifest.json").readText())

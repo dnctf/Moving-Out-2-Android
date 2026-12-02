@@ -142,6 +142,10 @@ class RuntimeBundleValidatorTest {
 
         val libraryDirectory = File(root, "wine/lib/wine").apply { mkdirs() }
         File(libraryDirectory, "module.so").writeBytes(arm64Elf(machine = 62).also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(24, 0L) })
+        File(libraryDirectory, "x86_64-unix/ntdll.so").apply {
+            parentFile.mkdirs()
+            writeBytes(arm64Elf(machine = 62).also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(24, 0L) })
+        }
         components.put(
             "wineLib",
             JSONObject()
@@ -187,6 +191,21 @@ class RuntimeBundleValidatorTest {
         val report = RuntimeBundleValidator().validate(root)
         assertEquals(RuntimeBundleStatus.READY, report.status)
         assertTrue(report.blockers.toString(), report.isReady)
+        root.deleteRecursively()
+    }
+
+    @Test fun rejectsMissingWineNtdllEvenWhenDirectoryHashMatches() {
+        val root = jsonManifestBundle()
+        val ntdll = File(root, "wine/lib/wine/x86_64-unix/ntdll.so")
+        assertTrue(ntdll.delete())
+        val manifest = JSONObject(File(root, "runtime-manifest.json").readText())
+        manifest.getJSONObject("components").getJSONObject("wineLib")
+            .put("sha256", directorySha256(File(root, "wine/lib/wine")))
+        File(root, "runtime-manifest.json").writeText(manifest.toString())
+
+        val report = RuntimeBundleValidator().validate(root)
+        assertEquals(RuntimeBundleStatus.INCOMPLETE, report.status)
+        assertTrue(report.blockers.any { it.contains("ntdll.so") && it.contains("missing or empty") })
         root.deleteRecursively()
     }
 

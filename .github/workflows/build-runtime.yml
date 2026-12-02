@@ -181,6 +181,11 @@ jobs:
           install -m 0755 "$WINE64" "$RUNNER_TEMP/runtime-input/wine/bin/wine64"
           install -m 0755 "$WINESERVER" "$RUNNER_TEMP/runtime-input/wine/bin/wineserver"
           cp -aL "$WINE_LIB_DIR" "$RUNNER_TEMP/runtime-input/wine/lib/wine"
+          NTDLL_SO="$RUNNER_TEMP/runtime-input/wine/lib/wine/x86_64-unix/ntdll.so"
+          [[ -s "$NTDLL_SO" ]] || { echo "::error::Required Wine Unix module missing: $NTDLL_SO"; exit 1; }
+          readelf -h "$NTDLL_SO" | grep -Eq 'Class:.*ELF64'
+          readelf -h "$NTDLL_SO" | grep -Eqi 'Machine:.*(Advanced Micro Devices X86-64|X86-64)'
+          readelf -h "$NTDLL_SO" | grep -Eq 'Type:.*DYN'
           # Stage the guest glibc loader closure required by Ubuntu x86_64 Wine.
           GUEST_GLIBC_DIR="$RUNNER_TEMP/runtime-input/wine/lib/x86_64-linux-gnu"
           mkdir -p "$GUEST_GLIBC_DIR"
