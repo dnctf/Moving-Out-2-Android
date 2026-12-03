@@ -80,6 +80,11 @@ class RuntimeRepositoryInstallerTest {
         assertFalse(isSafeRuntimeArchiveEntry("./box64/../../escape", false))
     }
 
+    @Test fun runtimeArchiveCollisionKeyIsUnicodeNormalizedAndCaseInsensitive() {
+        assertEquals(runtimeArchiveCollisionKey("Wine/Lib/Foo.dll"), runtimeArchiveCollisionKey("wine/lib/foo.dll"))
+        assertEquals(runtimeArchiveCollisionKey("runtime/K"), runtimeArchiveCollisionKey("runtime/K"))
+    }
+
     @Test fun acceptsRuntimeFilesAndDirectoryEntries() {
         assertTrue(isSafeRuntimeArchiveEntry("box64/bin/box64", false))
         assertTrue(isSafeRuntimeArchiveEntry("wine/lib/", true))

@@ -13,6 +13,7 @@ import java.io.IOException
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import java.text.Normalizer
 import java.util.zip.ZipFile
 
 internal fun runtimeRangeHeader(offset: Long): String? =
@@ -34,6 +35,9 @@ internal fun normalizeRuntimeArchiveEntry(name: String, isDirectory: Boolean): S
     if (path.split('/').any { it.isEmpty() || it == "." || it == ".." }) return null
     return path
 }
+
+internal fun runtimeArchiveCollisionKey(normalizedPath: String): String =
+    Normalizer.normalize(normalizedPath, Normalizer.Form.NFKC).lowercase(Locale.ROOT)
 
 internal fun isSafeRuntimeArchiveEntry(name: String, isDirectory: Boolean): Boolean =
     normalizeRuntimeArchiveEntry(name, isDirectory) != null
@@ -357,7 +361,8 @@ class RuntimeRepositoryInstaller(
                 val normalized = normalizeRuntimeArchiveEntry(entry.name, entry.isDirectory)
                     ?: throw IllegalStateException("Unsafe runtime archive path rejected: ${entry.name.take(120)}")
                 if (normalized.isEmpty()) continue // harmless archive root directory entry "./"
-                if (!seen.add(normalized)) throw IllegalStateException("Runtime archive contains duplicate path: $normalized")
+                val collisionKey = runtimeArchiveCollisionKey(normalized)
+                if (!seen.add(collisionKey)) throw IllegalStateException("Runtime archive contains duplicate/colliding path: $normalized")
                 if (!entry.isDirectory) {
                     if (entry.size < 0L) throw IllegalStateException("Runtime archive entry has unknown expanded size: $normalized")
                     declaredExpandedBytes += entry.size
