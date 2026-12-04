@@ -10,6 +10,7 @@ data class SwapchainProbeResult(
     val format: Int,
     val acquirePassed: Boolean,
     val presentPassed: Boolean,
+    val frameRendered: Boolean = false,
     val detail: String? = null
 )
 
@@ -32,6 +33,7 @@ object VulkanNativeProbe {
                 format = 0,
                 acquirePassed = false,
                 presentPassed = false,
+                frameRendered = false,
                 detail = "Native vulkan_probe library is not loaded"
             )
         }
@@ -51,7 +53,8 @@ object VulkanNativeProbe {
         val swapchainCreated = map["swapchain"] == "created"
         val acquire = map["acquire"] == "success"
         val present = map["present"] == "success"
-        val ready = status == "ok" && swapchainCreated && acquire && present
+        val frameRendered = map["frame"] == "cleared"
+        val ready = status == "ok" && swapchainCreated && acquire && present && frameRendered
 
         return SwapchainProbeResult(
             status = status,
@@ -63,7 +66,8 @@ object VulkanNativeProbe {
             format = map["format"]?.toIntOrNull() ?: 0,
             acquirePassed = acquire,
             presentPassed = present,
-            detail = map["detail"] ?: if (!ready) "Vulkan presentation test unconfirmed" else null
+            frameRendered = frameRendered,
+            detail = map["detail"] ?: if (!ready) "Vulkan test frame clear/present unconfirmed" else null
         )
     }
 }

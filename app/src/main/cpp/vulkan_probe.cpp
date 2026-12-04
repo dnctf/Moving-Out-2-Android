@@ -78,6 +78,163 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
     return env->NewStringUTF(out.str().c_str());
 }
 
+
+static bool renderAndPresentClearFrame(
+    VkDevice device, VkQueue queue, uint32_t queueFamily, VkSwapchainKHR swapchain,
+    VkImage image, VkFormat format, VkExtent2D extent, VkSemaphore imageAvailable,
+    PFN_vkQueuePresentKHR queuePresent, uint32_t imageIndex) {
+    VkImageView imageView = VK_NULL_HANDLE;
+    VkRenderPass renderPass = VK_NULL_HANDLE;
+    VkFramebuffer framebuffer = VK_NULL_HANDLE;
+    VkCommandPool commandPool = VK_NULL_HANDLE;
+    VkCommandBuffer commandBuffer = VK_NULL_HANDLE;
+    VkSemaphore renderFinished = VK_NULL_HANDLE;
+    bool submitted = false;
+    bool presented = false;
+
+    VkImageViewCreateInfo viewInfo{};
+    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    viewInfo.image = image;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = format;
+    viewInfo.components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
+                           VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY};
+    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    viewInfo.subresourceRange.levelCount = 1;
+    viewInfo.subresourceRange.layerCount = 1;
+    if (vkCreateImageView(device, &viewInfo, nullptr, &imageView) != VK_SUCCESS) goto cleanup;
+
+    {
+        VkAttachmentDescription attachment{};
+        attachment.format = format;
+        attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+        attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        attachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+
+        VkAttachmentReference colorReference{};
+        colorReference.attachment = 0;
+        colorReference.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+        VkSubpassDescription subpass{};
+        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        subpass.colorAttachmentCount = 1;
+        subpass.pColorAttachments = &colorReference;
+
+        VkSubpassDependency dependency{};
+        dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+        dependency.dstSubpass = 0;
+        dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+
+        VkRenderPassCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        info.attachmentCount = 1;
+        info.pAttachments = &attachment;
+        info.subpassCount = 1;
+        info.pSubpasses = &subpass;
+        info.dependencyCount = 1;
+        info.pDependencies = &dependency;
+        if (vkCreateRenderPass(device, &info, nullptr, &renderPass) != VK_SUCCESS) goto cleanup;
+    }
+
+    {
+        VkFramebufferCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        info.renderPass = renderPass;
+        info.attachmentCount = 1;
+        info.pAttachments = &imageView;
+        info.width = extent.width;
+        info.height = extent.height;
+        info.layers = 1;
+        if (vkCreateFramebuffer(device, &info, nullptr, &framebuffer) != VK_SUCCESS) goto cleanup;
+    }
+
+    {
+        VkCommandPoolCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        info.queueFamilyIndex = queueFamily;
+        if (vkCreateCommandPool(device, &info, nullptr, &commandPool) != VK_SUCCESS) goto cleanup;
+    }
+
+    {
+        VkCommandBufferAllocateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        info.commandPool = commandPool;
+        info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        info.commandBufferCount = 1;
+        if (vkAllocateCommandBuffers(device, &info, &commandBuffer) != VK_SUCCESS) goto cleanup;
+    }
+
+    {
+        VkCommandBufferBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (vkBeginCommandBuffer(commandBuffer, &begin) != VK_SUCCESS) goto cleanup;
+
+        VkClearValue clear{};
+        clear.color.float32[0] = 0.04f;
+        clear.color.float32[1] = 0.28f;
+        clear.color.float32[2] = 0.78f;
+        clear.color.float32[3] = 1.0f;
+
+        VkRenderPassBeginInfo render{};
+        render.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        render.renderPass = renderPass;
+        render.framebuffer = framebuffer;
+        render.renderArea.extent = extent;
+        render.clearValueCount = 1;
+        render.pClearValues = &clear;
+        vkCmdBeginRenderPass(commandBuffer, &render, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdEndRenderPass(commandBuffer);
+        if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS) goto cleanup;
+    }
+
+    {
+        VkSemaphoreCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+        if (vkCreateSemaphore(device, &info, nullptr, &renderFinished) != VK_SUCCESS) goto cleanup;
+
+        const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        VkSubmitInfo submit{};
+        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit.waitSemaphoreCount = 1;
+        submit.pWaitSemaphores = &imageAvailable;
+        submit.pWaitDstStageMask = &waitStage;
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &commandBuffer;
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores = &renderFinished;
+        if (vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE) != VK_SUCCESS) goto cleanup;
+        submitted = true;
+
+        VkPresentInfoKHR present{};
+        present.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+        present.waitSemaphoreCount = 1;
+        present.pWaitSemaphores = &renderFinished;
+        present.swapchainCount = 1;
+        present.pSwapchains = &swapchain;
+        present.pImageIndices = &imageIndex;
+        const VkResult result = queuePresent(queue, &present);
+        presented = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
+    }
+
+    if (vkQueueWaitIdle(queue) != VK_SUCCESS) presented = false;
+
+cleanup:
+    if (renderFinished != VK_NULL_HANDLE) vkDestroySemaphore(device, renderFinished, nullptr);
+    if (commandPool != VK_NULL_HANDLE) vkDestroyCommandPool(device, commandPool, nullptr);
+    if (framebuffer != VK_NULL_HANDLE) vkDestroyFramebuffer(device, framebuffer, nullptr);
+    if (renderPass != VK_NULL_HANDLE) vkDestroyRenderPass(device, renderPass, nullptr);
+    if (imageView != VK_NULL_HANDLE) vkDestroyImageView(device, imageView, nullptr);
+    return submitted && presented;
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeSwapchainNative(JNIEnv* env, jobject, jobject surface) {
     if (!surface) {
@@ -357,32 +514,36 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeSwapchainNative(JNIEnv
     uint32_t actualImageCount = 0;
     vkGetSwapchainImagesKHR(device, swapchain, &actualImageCount, nullptr);
 
-    // 9. Acquire and Present test frame
-    VkSemaphore semaphore = VK_NULL_HANDLE;
+    // 9. Acquire, clear a visible test pattern, and present it.
+    VkSemaphore imageAvailable = VK_NULL_HANDLE;
     VkSemaphoreCreateInfo semInfo{};
     semInfo.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-    vkCreateSemaphore(device, &semInfo, nullptr, &semaphore);
+    const VkResult semaphoreResult = vkCreateSemaphore(device, &semInfo, nullptr, &imageAvailable);
 
     uint32_t imageIndex = 0;
-    res = vkAcquireNextImageKHR(device, swapchain, 2000000000ULL /* 2s */, semaphore, VK_NULL_HANDLE, &imageIndex);
-    const bool acquireSuccess = (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR);
+    const bool semaphoreCreated = semaphoreResult == VK_SUCCESS && imageAvailable != VK_NULL_HANDLE;
+    res = semaphoreCreated
+        ? vkAcquireNextImageKHR(device, swapchain, 2000000000ULL /* 2s */, imageAvailable, VK_NULL_HANDLE, &imageIndex)
+        : semaphoreResult;
+    const bool acquireSuccess = semaphoreCreated && (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR);
 
+    bool frameRendered = false;
     bool presentSuccess = false;
-    if (acquireSuccess) {
-        VkPresentInfoKHR presentInfo{};
-        presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-        presentInfo.waitSemaphoreCount = (semaphore != VK_NULL_HANDLE) ? 1 : 0;
-        presentInfo.pWaitSemaphores = &semaphore;
-        presentInfo.swapchainCount = 1;
-        presentInfo.pSwapchains = &swapchain;
-        presentInfo.pImageIndices = &imageIndex;
-        res = vkQueuePresentKHR(queue, &presentInfo);
-        presentSuccess = (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR);
+    if (acquireSuccess && imageIndex < actualImageCount) {
+        uint32_t swapImageCount = actualImageCount;
+        std::vector<VkImage> swapImages(swapImageCount);
+        const VkResult imagesResult = vkGetSwapchainImagesKHR(device, swapchain, &swapImageCount, swapImages.data());
+        if (imagesResult == VK_SUCCESS && imageIndex < swapImageCount) {
+            frameRendered = renderAndPresentClearFrame(
+                device, queue, chosenQueueFamily, swapchain, swapImages[imageIndex],
+                chosenFormat.format, extent, imageAvailable, vkQueuePresentKHR, imageIndex);
+            presentSuccess = frameRendered;
+        }
     }
 
     // 10. Clean up resources in reverse order
-    if (semaphore != VK_NULL_HANDLE) {
-        vkDestroySemaphore(device, semaphore, nullptr);
+    if (imageAvailable != VK_NULL_HANDLE) {
+        vkDestroySemaphore(device, imageAvailable, nullptr);
     }
     vkDestroySwapchainKHR(device, swapchain, nullptr);
     vkDestroyDevice(device, nullptr);
@@ -396,6 +557,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeSwapchainNative(JNIEnv
         << ";format=" << static_cast<int>(chosenFormat.format)
         << ";colorSpace=" << static_cast<int>(chosenFormat.colorSpace)
         << ";acquire=" << (acquireSuccess ? "success" : "failed")
-        << ";present=" << (presentSuccess ? "success" : "failed");
+        << ";present=" << (presentSuccess ? "success" : "failed")
+        << ";frame=" << (frameRendered ? "cleared" : "failed");
     return env->NewStringUTF(out.str().c_str());
 }

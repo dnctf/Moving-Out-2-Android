@@ -68,6 +68,7 @@ class GameSurfaceHost @JvmOverloads constructor(
                 format = 0,
                 acquirePassed = false,
                 presentPassed = false,
+                frameRendered = false,
                 detail = "Host SurfaceView is not yet created, valid, or available"
             )
         }

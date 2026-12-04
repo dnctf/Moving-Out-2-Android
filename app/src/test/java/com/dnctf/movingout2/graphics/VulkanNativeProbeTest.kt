@@ -18,7 +18,7 @@ class VulkanNativeProbeTest {
     }
 
     @Test fun parsesSwapchainSuccessfulProbe() {
-        val raw = "status=ok;swapchain=created;images=3;width=1920;height=1080;format=44;colorSpace=0;acquire=success;present=success"
+        val raw = "status=ok;swapchain=created;images=3;width=1920;height=1080;format=44;colorSpace=0;acquire=success;present=success;frame=cleared"
         val result = VulkanNativeProbe.parseSwapchain(raw)
         assertEquals("ok", result.status)
         assertTrue(result.isReady)
@@ -29,18 +29,30 @@ class VulkanNativeProbeTest {
         assertEquals(44, result.format)
         assertTrue(result.acquirePassed)
         assertTrue(result.presentPassed)
+        assertTrue(result.frameRendered)
         assertNull(result.detail)
     }
 
     @Test fun parsesSwapchainFailedAcquireOrPresent() {
-        val raw = "status=ok;swapchain=created;images=2;width=1280;height=720;format=44;colorSpace=0;acquire=success;present=failed"
+        val raw = "status=ok;swapchain=created;images=2;width=1280;height=720;format=44;colorSpace=0;acquire=success;present=failed;frame=failed"
         val result = VulkanNativeProbe.parseSwapchain(raw)
         assertEquals("ok", result.status)
         assertFalse(result.isReady)
         assertTrue(result.swapchainCreated)
         assertTrue(result.acquirePassed)
         assertFalse(result.presentPassed)
+        assertFalse(result.frameRendered)
         assertNotNull(result.detail)
+    }
+
+    @Test fun swapchainWithoutClearedFrameIsNotReady() {
+        val raw = "status=ok;swapchain=created;images=2;width=1280;height=720;format=44;colorSpace=0;acquire=success;present=success"
+        val result = VulkanNativeProbe.parseSwapchain(raw)
+        assertTrue(result.swapchainCreated)
+        assertTrue(result.acquirePassed)
+        assertTrue(result.presentPassed)
+        assertFalse(result.frameRendered)
+        assertFalse(result.isReady)
     }
 
     @Test fun parsesSwapchainErrorState() {
