@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
 import android.view.Surface
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
 import java.util.concurrent.Executors
@@ -35,6 +36,23 @@ class VulkanSurfaceTestActivity : Activity() {
             setBackgroundColor(0xCC101820.toInt())
             gravity = Gravity.START
         }
+        val ahbButton = Button(this).apply {
+            text = "Run AHardwareBuffer FD smoke test"
+            setOnClickListener {
+                isEnabled = false
+                status.text = "Testing AHardwareBuffer Unix-socket handle transfer…"
+                probeExecutor.execute {
+                    val result = VulkanNativeProbe.probeHardwareBufferTransport()
+                        ?: "status=error;detail=native_probe_unavailable"
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            status.text = "AHardwareBuffer transport: $result\\n\\nThis verifies only same-process Unix FD handle transfer and CPU lock/unlock; it does not verify Vulkan import or DRI3."
+                            ahbButton.isEnabled = true
+                        }
+                    }
+                }
+            }
+        }
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(surfaceHost, FrameLayout.LayoutParams(
@@ -45,6 +63,11 @@ class VulkanSurfaceTestActivity : Activity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP
+            ))
+            addView(ahbButton, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
             ))
         }
         surfaceHost.lifecycleListener = object : SurfaceLifecycleListener {
