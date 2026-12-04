@@ -421,11 +421,27 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeSwapchainNative(JNIEnv
 
     // 7. Surface capabilities, formats, and extent
     VkSurfaceCapabilitiesKHR caps{};
-    vkGetPhysicalDeviceSurfaceCapabilitiesKHR(chosenPhysDev, surfaceKHR, &caps);
+    res = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(chosenPhysDev, surfaceKHR, &caps);
+    if (res != VK_SUCCESS) {
+        vkDestroyDevice(device, nullptr);
+        vkDestroySurfaceKHR(instance, surfaceKHR, nullptr);
+        vkDestroyInstance(instance, nullptr);
+        ANativeWindow_release(window);
+        std::ostringstream err;
+        err << "status=error;detail=surface_capabilities_failed;vkResult=" << static_cast<int>(res);
+        return env->NewStringUTF(err.str().c_str());
+    }
+    if ((caps.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0) {
+        vkDestroyDevice(device, nullptr);
+        vkDestroySurfaceKHR(instance, surfaceKHR, nullptr);
+        vkDestroyInstance(instance, nullptr);
+        ANativeWindow_release(window);
+        return env->NewStringUTF("status=error;detail=color_attachment_usage_unsupported");
+    }
 
     uint32_t formatCount = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(chosenPhysDev, surfaceKHR, &formatCount, nullptr);
-    if (formatCount == 0) {
+    res = vkGetPhysicalDeviceSurfaceFormatsKHR(chosenPhysDev, surfaceKHR, &formatCount, nullptr);
+    if (res != VK_SUCCESS || formatCount == 0) {
         vkDestroyDevice(device, nullptr);
         vkDestroySurfaceKHR(instance, surfaceKHR, nullptr);
         vkDestroyInstance(instance, nullptr);
@@ -433,13 +449,30 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeSwapchainNative(JNIEnv
         return env->NewStringUTF("status=error;detail=no_surface_formats");
     }
     std::vector<VkSurfaceFormatKHR> formats(formatCount);
-    vkGetPhysicalDeviceSurfaceFormatsKHR(chosenPhysDev, surfaceKHR, &formatCount, formats.data());
+    res = vkGetPhysicalDeviceSurfaceFormatsKHR(chosenPhysDev, surfaceKHR, &formatCount, formats.data());
+    if (res != VK_SUCCESS || formatCount == 0) {
+        vkDestroyDevice(device, nullptr);
+        vkDestroySurfaceKHR(instance, surfaceKHR, nullptr);
+        vkDestroyInstance(instance, nullptr);
+        ANativeWindow_release(window);
+        std::ostringstream err;
+        err << "status=error;detail=surface_format_query_failed;vkResult=" << static_cast<int>(res);
+        return env->NewStringUTF(err.str().c_str());
+    }
 
     VkSurfaceFormatKHR chosenFormat = formats[0];
-    for (const auto& f : formats) {
-        if (f.format == VK_FORMAT_R8G8B8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-            chosenFormat = f;
-            break;
+    if (formatCount == 1 && formats[0].format == VK_FORMAT_UNDEFINED) {
+        chosenFormat.format = VK_FORMAT_R8G8B8A8_UNORM;
+        chosenFormat.colorSpace = formats[0].colorSpace;
+    } else {
+        for (const auto& f : formats) {
+            if (f.format == VK_FORMAT_R8G8B8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                chosenFormat = f;
+                break;
+            }
+            if (f.format == VK_FORMAT_B8G8R8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+                chosenFormat = f;
+            }
         }
     }
 
@@ -451,16 +484,38 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeSwapchainNative(JNIEnv
         extent.height = std::max(caps.minImageExtent.height, std::min(caps.maxImageExtent.height, static_cast<uint32_t>(windowHeight > 0 ? windowHeight : 720)));
     }
 
+    if (extent.width == 0 || extent.height == 0 || caps.minImageCount == 0) {
+        vkDestroyDevice(device, nullptr);
+        vkDestroySurfaceKHR(instance, surfaceKHR, nullptr);
+        vkDestroyInstance(instance, nullptr);
+        ANativeWindow_release(window);
+        return env->NewStringUTF("status=error;detail=invalid_surface_extent_or_image_count");
+    }
+
     uint32_t minImageCount = caps.minImageCount + 1;
     if (caps.maxImageCount > 0 && minImageCount > caps.maxImageCount) {
         minImageCount = caps.maxImageCount;
     }
 
-    VkCompositeAlphaFlagBitsKHR compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
-    if (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) {
-        compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    } else if (caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR) {
-        compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+    VkCompositeAlphaFlagBitsKHR compositeAlpha = static_cast<VkCompositeAlphaFlagBitsKHR>(0);
+    const VkCompositeAlphaFlagBitsKHR alphaCandidates[] = {
+        VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+        VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR,
+        VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR,
+        VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR
+    };
+    for (const auto candidate : alphaCandidates) {
+        if ((caps.supportedCompositeAlpha & candidate) != 0) {
+            compositeAlpha = candidate;
+            break;
+        }
+    }
+    if (compositeAlpha == 0) {
+        vkDestroyDevice(device, nullptr);
+        vkDestroySurfaceKHR(instance, surfaceKHR, nullptr);
+        vkDestroyInstance(instance, nullptr);
+        ANativeWindow_release(window);
+        return env->NewStringUTF("status=error;detail=no_supported_composite_alpha");
     }
 
     // 8. Create Swapchain
@@ -512,7 +567,17 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeSwapchainNative(JNIEnv
     }
 
     uint32_t actualImageCount = 0;
-    vkGetSwapchainImagesKHR(device, swapchain, &actualImageCount, nullptr);
+    res = vkGetSwapchainImagesKHR(device, swapchain, &actualImageCount, nullptr);
+    if (res != VK_SUCCESS || actualImageCount == 0) {
+        vkDestroySwapchainKHR(device, swapchain, nullptr);
+        vkDestroyDevice(device, nullptr);
+        vkDestroySurfaceKHR(instance, surfaceKHR, nullptr);
+        vkDestroyInstance(instance, nullptr);
+        ANativeWindow_release(window);
+        std::ostringstream err;
+        err << "status=error;detail=swapchain_image_count_failed;vkResult=" << static_cast<int>(res);
+        return env->NewStringUTF(err.str().c_str());
+    }
 
     // 9. Acquire, clear a visible test pattern, and present it.
     VkSemaphore imageAvailable = VK_NULL_HANDLE;
@@ -556,6 +621,9 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeSwapchainNative(JNIEnv
         << ";width=" << extent.width << ";height=" << extent.height
         << ";format=" << static_cast<int>(chosenFormat.format)
         << ";colorSpace=" << static_cast<int>(chosenFormat.colorSpace)
+        << ";supportedUsageFlags=" << caps.supportedUsageFlags
+        << ";compositeAlpha=" << static_cast<uint32_t>(compositeAlpha)
+        << ";currentTransform=" << static_cast<uint32_t>(caps.currentTransform)
         << ";acquire=" << (acquireSuccess ? "success" : "failed")
         << ";present=" << (presentSuccess ? "success" : "failed")
         << ";frame=" << (frameRendered ? "cleared" : "failed");
