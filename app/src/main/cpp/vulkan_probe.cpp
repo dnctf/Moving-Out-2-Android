@@ -3,6 +3,9 @@
 #include <android/native_window_jni.h>
 #include <vulkan/vulkan.h>
 #include <vulkan/vulkan_android.h>
+#include <android/hardware_buffer.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <algorithm>
 #include <cstring>
 #include <sstream>
@@ -628,4 +631,77 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeSwapchainNative(JNIEnv
         << ";present=" << (presentSuccess ? "success" : "failed")
         << ";frame=" << (frameRendered ? "cleared" : "failed");
     return env->NewStringUTF(out.str().c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferTransportNative(JNIEnv* env, jobject) {
+    int sockets[2] = {-1, -1};
+    AHardwareBuffer* source = nullptr;
+    AHardwareBuffer* received = nullptr;
+    auto finish = [&](const std::string& result) -> jstring {
+        if (received) AHardwareBuffer_release(received);
+        if (source) AHardwareBuffer_release(source);
+        if (sockets[0] >= 0) close(sockets[0]);
+        if (sockets[1] >= 0) close(sockets[1]);
+        return env->NewStringUTF(result.c_str());
+    };
+
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets) != 0) {
+        return finish("status=error;detail=unix_socketpair_failed");
+    }
+
+    AHardwareBuffer_Desc requested{};
+    requested.width = 16;
+    requested.height = 16;
+    requested.layers = 1;
+    requested.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+    requested.usage = AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN;
+    const int allocationResult = AHardwareBuffer_allocate(&requested, &source);
+    if (allocationResult != 0 || !source) {
+        std::ostringstream err;
+        err << "status=error;detail=ahardwarebuffer_allocate_failed;result=" << allocationResult;
+        return finish(err.str());
+    }
+
+    const int sendResult = AHardwareBuffer_sendHandleToUnixSocket(source, sockets[0]);
+    if (sendResult != 0) {
+        std::ostringstream err;
+        err << "status=error;detail=ahardwarebuffer_send_failed;result=" << sendResult;
+        return finish(err.str());
+    }
+
+    const int receiveResult = AHardwareBuffer_recvHandleFromUnixSocket(sockets[1], &received);
+    if (receiveResult != 0 || !received) {
+        std::ostringstream err;
+        err << "status=error;detail=ahardwarebuffer_receive_failed;result=" << receiveResult;
+        return finish(err.str());
+    }
+
+    AHardwareBuffer_Desc actual{};
+    AHardwareBuffer_describe(received, &actual);
+    const bool descriptionMatches =
+        actual.width == requested.width && actual.height == requested.height &&
+        actual.layers == requested.layers && actual.format == requested.format;
+    if (!descriptionMatches) {
+        return finish("status=error;detail=received_description_mismatch");
+    }
+
+    void* pixels = nullptr;
+    const int lockResult = AHardwareBuffer_lock(
+        received, AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN, -1, nullptr, &pixels);
+    if (lockResult != 0 || !pixels) {
+        std::ostringstream err;
+        err << "status=error;detail=received_buffer_lock_failed;result=" << lockResult;
+        return finish(err.str());
+    }
+    const size_t rowBytes = static_cast<size_t>(actual.stride) * 4U;
+    std::memset(pixels, 0x5A, rowBytes * actual.height);
+    const int unlockResult = AHardwareBuffer_unlock(received, nullptr);
+    if (unlockResult != 0) {
+        std::ostringstream err;
+        err << "status=error;detail=received_buffer_unlock_failed;result=" << unlockResult;
+        return finish(err.str());
+    }
+
+    return finish("status=ok;transport=unix_scm_rights;description=match;cpuLock=success;cpuUnlock=success");
 }
