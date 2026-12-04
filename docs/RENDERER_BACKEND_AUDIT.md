@@ -132,3 +132,33 @@ No FPS, power, thermal, or gameplay compatibility numbers are asserted. These re
 - [Vulkan Android Hardware Buffer external memory](https://docs.vulkan.org/spec/latest/chapters/memory.html#memory-external-android-hardware-buffer) — import requirements and format/usage validation.
 - [DXVK requirements](https://dxvk.dev/requirements/) and [DXVK driver support](https://github.com/doitsujin/dxvk/wiki/Driver-support)
 - [WinNative Turnip Drivers](https://github.com/WinNative-Emu/Drivers) — archived GPL-3.0 build pack; reference only.
+
+## Execution audit — 2026-12-04 (main)
+
+Audit baseline before this addendum: `93e0ededcff8ee2aa12fdba81abf8f616ac4ef57`.
+
+### Vulkan Surface probe hardening
+
+The native one-shot Surface probe now checks the return value of the surface-capabilities query and both surface-format queries, rejects surfaces that do not support `VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT`, validates a non-zero extent/image-count, chooses a composite-alpha mode only from the supported bitmask (opaque, pre-multiplied, post-multiplied, then inherit), handles the single-`VK_FORMAT_UNDEFINED` format case, and checks that swapchain image enumeration succeeds with at least one image. The diagnostic response also includes supported usage flags, selected composite alpha, and current transform.
+
+These checks harden the **one generated clear-frame probe** only. The implementation still selects the first enumerated physical device before testing queue support rather than iterating all devices; it does not retain a persistent swapchain/presenter across frames; and it does not connect the Wine process to this Surface. Surface destroy/resize invalidation in the Activity is a Java-side guard, not proof of race-free renderer teardown under device load. CI compilation/tests are required after this change; physical Surface behavior still requires device execution.
+
+### AHardwareBuffer / DRI3 transport status
+
+No production AHardwareBuffer socket transport, `AHardwareBuffer_sendHandleToUnixSocket` / `AHardwareBuffer_recvHandleFromUnixSocket` smoke test, Vulkan AHB import, or DRI3 1.2 / Present implementation exists at this baseline. In particular, the current Vulkan probe does not query `VK_ANDROID_external_memory_android_hardware_buffer`, `vkGetAndroidHardwareBufferPropertiesANDROID`, external image format properties, memoryTypeBits, dedicated allocation, or imported-image presentation. A transport-only test must not be reported as a Vulkan import or DRI3 success.
+
+The next independently testable milestone is a small API-26+ Unix-domain socket ancillary-handle round trip using an allocated AHardwareBuffer, checking the received description and CPU lock/unlock where supported. The following Vulkan milestone must separately query the active physical device's extension and import properties, then attempt an external-memory image import with correct allocation/bind semantics. The exact driver result is device-specific and cannot be established by Android CI compilation alone.
+
+### Embedded X11 candidate and licensing boundary
+
+The inspected `nwrkbiz/android-xserver` source is useful only as a possible MIT core-X11/2D protocol smoke-test candidate. Its Java server transport is TCP `ServerSocket`; its Android display path draws a root window using `Canvas` / `Paint` and cursor `Bitmap`. It does not provide the required private Unix-domain socket plus DRI3 1.2 / Present GPU-buffer handoff. It therefore cannot be described as the DXVK display backend without a separate implementation. Keep its MIT notices if evaluated; do not copy GPL-3.0 WinNative implementation code or binaries.
+
+### Wine / DXVK integration status
+
+The Wine launcher remains a separate Box64 + x86_64 Wine process and has no implemented connection to an embedded X11 server or Android Vulkan presenter. Consequently there is no verified Wine X11 window, DRI3 pixmap import, Present event flow, DXVK D3D11 device, or game frame. The current runtime workflow's DXVK package selection is still audited separately from the active Android Vulkan driver's capabilities. Do not promote DXVK 3.x to the default without verified Vulkan 1.4-class feature support; evaluate 2.7.x against Vulkan 1.3 plus its required features, and 1.10.3 as a Vulkan 1.1 fallback.
+
+### Verification boundary
+
+- GitHub Actions can prove compilation, unit tests, APK packaging, and binary/layout checks performed by the workflow.
+- A CI-built APK is not a device test. The active Vulkan driver, AHardwareBuffer importability, surface lifecycle under rotation/pause/resume, X11 client display, Wine window, DXVK D3D11 frame, game frame, FPS, Turnip activation, and controller consumption each require their own runtime/device evidence.
+- Keep the repository MIT-licensed and preserve the Box64 + x86_64 Wine bootstrap unless a reproducible failure proves a specific change is necessary.
