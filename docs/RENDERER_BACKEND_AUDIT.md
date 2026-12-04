@@ -162,3 +162,27 @@ The Wine launcher remains a separate Box64 + x86_64 Wine process and has no impl
 - GitHub Actions can prove compilation, unit tests, APK packaging, and binary/layout checks performed by the workflow.
 - A CI-built APK is not a device test. The active Vulkan driver, AHardwareBuffer importability, surface lifecycle under rotation/pause/resume, X11 client display, Wine window, DXVK D3D11 frame, game frame, FPS, Turnip activation, and controller consumption each require their own runtime/device evidence.
 - Keep the repository MIT-licensed and preserve the Box64 + x86_64 Wine bootstrap unless a reproducible failure proves a specific change is necessary.
+
+
+### Follow-up implementation delta — 2026-12-04, main at 69ab80e79710284b49aa2bc1aae062df8497551e
+
+This section supersedes the earlier statement above that no AHardwareBuffer transport smoke test exists: a **diagnostic-only** test was added after audit baseline `93e0ededcff8ee2aa12fdba81abf8f616ac4ef57`.
+
+- `VulkanSurfaceTestActivity` now exposes a manual “Run AHardwareBuffer FD smoke test” action.
+- Native code allocates a 16×16 RGBA8888 AHardwareBuffer with CPU read/write usage, creates an `AF_UNIX/SOCK_SEQPACKET` socketpair, calls `AHardwareBuffer_sendHandleToUnixSocket` and `AHardwareBuffer_recvHandleFromUnixSocket`, compares width/height/layers/format, then attempts CPU lock, writes a test pattern, unlocks, and releases both references and socket descriptors.
+- This is a same-process socketpair handle-transfer test. It exercises Android's native handle transfer API (which encapsulates ancillary FD passing); it is **not** a separate-process client/server test, not a Vulkan external-memory import, and not DRI3.
+- The test does not yet validate usage equality, stride semantics beyond the CPU write, FD ownership across process death, synchronization fences, concurrent access, or buffer lifetime under a real server/client session. A passing result must be collected on a physical Android device; CI only compiles/packages the test.
+
+The earlier “next milestone” paragraph should therefore be read as a staged plan: the first in-process transport smoke test now exists, while a cross-process X11 server/client transport and Vulkan import remain unimplemented.
+
+### Explicit remaining implementation gates at 69ab80e
+
+1. **AHardwareBuffer Vulkan import probe — not implemented:** enumerate the active physical device's `VK_ANDROID_external_memory_android_hardware_buffer` extension and entry points; query `vkGetAndroidHardwareBufferPropertiesANDROID`; query external image-format properties for the exact format/usage/tiling; validate allocation size and `memoryTypeBits`; create an external-memory image and use dedicated allocation/bind only when the queried properties require/support it. Record unsupported results without crashing or advertising modifiers.
+2. **DRI3 1.2 / Present — not implemented:** no X server extension registration, DRI3 pixmap/buffer protocol, Present event scheduling, FD ownership contract, fence/synchronization bridge, or guest-to-host image lifecycle is present in the app source. A design note alone is not completion.
+3. **Embedded X11 client smoke test — not implemented:** no embedded X server/client integration or private Unix socket endpoint is currently wired into the app. The MIT Android XServer candidate remains a core-X11/2D reference only.
+4. **Persistent Android presenter — not implemented:** `GameSurfaceHost` plus the native swapchain probe presents one generated diagnostic frame; no persistent render loop, imported guest image, composition path, or Wine surface attachment exists.
+5. **Wine/DXVK — not verified:** no Wine X11 window or DXVK D3D11 frame has been observed. Do not alter Box64/Wine bootstrap based on these graphics-only changes.
+
+### CI and artifact evidence boundary
+
+At the time of this addendum, the original baseline runs Android CI #1043 and Build Runtime Bundle #315 completed successfully on `0f91ddd18bb4aafa8e62a5a80b8a2cb7388c85c6`. The later implementation head `69ab80e79710284b49aa2bc1aae062df8497551e` has its own Android CI #1049 and Build Runtime Bundle #320 runs; their results must be read independently. Do not reuse the baseline APK as evidence for the later source SHA.
