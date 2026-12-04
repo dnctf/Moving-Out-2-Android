@@ -47,7 +47,7 @@ class VulkanSurfaceTestActivity : Activity() {
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) {
                             status.text = "AHardwareBuffer transport: $result\\n\\nThis verifies only same-process Unix FD handle transfer and CPU lock/unlock; it does not verify Vulkan import or DRI3."
-                            ahbButton.isEnabled = true
+                            isEnabled = true
                         }
                     }
                 }
