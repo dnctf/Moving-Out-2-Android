@@ -2,7 +2,6 @@ package com.dnctf.movingout2.graphics
 
 import android.app.Activity
 import android.graphics.Color
-import android.graphics.SurfaceTexture
 import android.os.Bundle
 import android.view.Gravity
 import android.view.Surface
@@ -72,14 +71,13 @@ class VulkanSurfaceTestActivity : Activity() {
 
     private fun runSwapchainProbe(surface: Surface, width: Int, height: Int) {
         val generation = requestGeneration.incrementAndGet()
-        val retainedSurface = runCatching { Surface(surface) }.getOrElse {
-            status.text = "Unable to retain Android Surface: ${it.message ?: it.javaClass.simpleName}"
-            return
-        }
+        // SurfaceView owns this Surface. Keep a strong Java reference while the worker
+        // runs; do not construct or release a second Surface.
+        val probeSurface = surface
         status.text = "Running Vulkan test frame…\nSurface: ${width}×${height}"
         probeExecutor.execute {
             val result = try {
-                VulkanNativeProbe.probeSwapchain(retainedSurface)
+                VulkanNativeProbe.probeSwapchain(probeSurface)
             } catch (error: Throwable) {
                 SwapchainProbeResult(
                     status = "exception",
@@ -94,8 +92,6 @@ class VulkanSurfaceTestActivity : Activity() {
                     frameRendered = false,
                     detail = "${error.javaClass.simpleName}: ${error.message ?: "no message"}"
                 )
-            } finally {
-                retainedSurface.release()
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed || generation != requestGeneration.get()) return@runOnUiThread
