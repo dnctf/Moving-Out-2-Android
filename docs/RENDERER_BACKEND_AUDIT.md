@@ -89,7 +89,7 @@ No FPS, power, thermal, or gameplay compatibility numbers are asserted. These re
 - Build a native Vulkan presenter independently of Wine. Attach an Android `Surface` with explicit create/resize/detach/recreate ownership and present a generated test pattern.
 - Evaluate the MIT embedded Android XServer for the core X11 protocol and window-management layer; preserve its license notice and keep it isolated behind an adapter.
 - Implement DRI3 1.2 and Present support with Unix ancillary-FD transport. Advertise Android-native-buffer modifiers only after a runtime AHardwareBuffer import probe succeeds.
-- Import received AHardwareBuffers through `VK_ANDROID_external_memory_android_hardware_buffer`, composite the guest image, and present it to the Android surface. Retain a linear shared-memory path for diagnostics/fallback.
+- Import received AHardwareBuffers through `VK_ANDROID_external_memory_android_hardware_buffer`. Query `vkGetAndroidHardwareBufferPropertiesANDROID` and `vkGetPhysicalDeviceImageFormatProperties2` for the exact format/usage before advertising the AHB modifier; composite the guest image and present it to the Android surface. Retain a linear shared-memory path for diagnostics/fallback.
 - Verify the test pattern, X11 client, AHardwareBuffer import, and present counters on a physical Adreno 6xx device before starting Wine.
 
 ### P0-B — X11 guest proof
@@ -128,5 +128,7 @@ No FPS, power, thermal, or gameplay compatibility numbers are asserted. These re
 - WinNative source audit (GPL-3.0, reference only): `DRI3Extension.java`, `PresentExtension.java`, `GPUImage.java`, `VulkanRenderer.java`, and `app/src/main/cpp/winlator/vk/vk_renderer.c`. The DRI3 implementation uses Android-native-buffer modifiers 1255/1256, transfers AHardwareBuffer handles, and the Vulkan renderer imports AHardwareBuffer and presents to an Android surface.
 - [MIT Android XServer](https://github.com/nwrkbiz/android-xserver) — embedded Java X11 server candidate; protocol smoke test only, no proven DXVK path.
 - [Piperella Wayland Compositor](https://github.com/Piperella/Piperella-Wayland-Compositor) — GPL-3.0 proof of concept; reference only.
+- [Android NDK AHardwareBuffer API](https://developer.android.com/ndk/reference/group/a-hardware-buffer) — AF_UNIX handle transfer is available from API 26.
+- [Vulkan Android Hardware Buffer external memory](https://docs.vulkan.org/spec/latest/chapters/memory.html#memory-external-android-hardware-buffer) — import requirements and format/usage validation.
 - [DXVK requirements](https://dxvk.dev/requirements/) and [DXVK driver support](https://github.com/doitsujin/dxvk/wiki/Driver-support)
 - [WinNative Turnip Drivers](https://github.com/WinNative-Emu/Drivers) — archived GPL-3.0 build pack; reference only.
