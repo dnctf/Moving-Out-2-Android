@@ -18,8 +18,12 @@ object VulkanNativeProbe {
     private val loaded: Boolean = runCatching { System.loadLibrary("vulkan_probe"); true }.getOrDefault(false)
     private external fun probeNative(): String
     private external fun probeSwapchainNative(surface: Any): String
+    private external fun probeHardwareBufferTransportNative(): String
 
     fun runProbe(): String? = if (loaded) runCatching { probeNative() }.getOrNull() else null
+
+    fun probeHardwareBufferTransport(): String? =
+        if (loaded) runCatching { probeHardwareBufferTransportNative() }.getOrNull() else null
 
     fun probeSwapchain(surface: Any): SwapchainProbeResult {
         if (!loaded) {
