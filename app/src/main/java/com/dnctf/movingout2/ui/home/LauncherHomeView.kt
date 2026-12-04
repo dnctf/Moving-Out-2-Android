@@ -32,6 +32,7 @@ object LauncherHomeView {
         onOpenSettings: () -> Unit,
         onControllerTest: () -> Unit,
         onExportDiagnostics: () -> Unit,
+        onVulkanSurfaceTest: () -> Unit,
         onPlay: () -> Unit
     ): LauncherHomeViews {
         val density = context.resources.displayMetrics.density
@@ -142,6 +143,7 @@ object LauncherHomeView {
         deviceCard.addView(graphicsStatus)
         addGap(deviceCard)
         addAction(deviceCard, action("Graphics, performance & audio settings", false, onOpenSettings))
+        addAction(deviceCard, action("Run Vulkan Surface Test", true, onVulkanSurfaceTest))
         addAction(deviceCard, action("Test touch controller / gamepad", false, onControllerTest))
         addAction(deviceCard, action("Export diagnostic report", false, onExportDiagnostics))
         content.addView(deviceCard)

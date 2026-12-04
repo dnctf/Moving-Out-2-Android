@@ -89,7 +89,7 @@ class MainActivity : Activity() {
             this, ::openFolderPicker, ::revalidateSavedFolder,
             ::openRuntimeZipPicker, ::openRuntimeFolderPicker,
             ::downloadRuntimeFromRepository, ::openGameZipPicker, ::showSettings,
-            ::showControllerTest, ::exportDiagnostics, ::startGameSession
+            ::showControllerTest, ::exportDiagnostics, ::openVulkanSurfaceTest, ::startGameSession
         )
         status = views.status
         runtimeStatus = views.runtimeStatus
@@ -177,6 +177,10 @@ class MainActivity : Activity() {
                     Toast.makeText(this, "Diagnostic export failed: " + it.message, Toast.LENGTH_LONG).show()
                 }
             }
+    }
+
+    private fun openVulkanSurfaceTest() {
+        startActivity(Intent(this, com.dnctf.movingout2.graphics.VulkanSurfaceTestActivity::class.java))
     }
 
     private fun showControllerTest() =
