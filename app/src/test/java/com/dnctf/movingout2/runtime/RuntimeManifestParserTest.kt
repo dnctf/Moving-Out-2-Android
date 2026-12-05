@@ -38,6 +38,7 @@ class RuntimeManifestParserTest {
   val lib=File(root,"wine/lib/wine");lib.mkdirs()
   File(lib,"module.so").writeBytes(x64SharedElf())
   File(lib,"x86_64-unix/ntdll.so").apply { parentFile.mkdirs(); writeBytes(x64SharedElf()) }
+  File(lib,"x86_64-unix/win32u.so").writeBytes(x64SharedElf())
   components.put("wineLib",JSONObject().put("included",true).put("path","wine/lib/wine").put("sha256",hashDir(lib)).put("abi","DIRECTORY_SHA256_X86_64"))
   val glibc=File(root,"wine/lib/x86_64-linux-gnu");glibc.mkdirs()
   File(glibc,"libc.so.6").writeBytes(x64SharedElf())
@@ -79,6 +80,18 @@ class RuntimeManifestParserTest {
   val result=RuntimeManifestParser().validate(root)
   assertFalse(result.valid)
   assertTrue(result.errors.any{it.contains("ntdll.so") && it.contains("missing or empty")})
+  root.deleteRecursively()
+ }
+ @Test fun rejectsMissingWin32uEvenWhenWineDirectoryHashMatches(){
+  val root=fixture()
+  val lib=File(root,"wine/lib/wine")
+  assertTrue(File(lib,"x86_64-unix/win32u.so").delete())
+  val manifest=JSONObject(File(root,"runtime-manifest.json").readText())
+  manifest.getJSONObject("components").getJSONObject("wineLib").put("sha256",hashDir(lib))
+  File(root,"runtime-manifest.json").writeText(manifest.toString())
+  val result=RuntimeManifestParser().validate(root)
+  assertFalse(result.valid)
+  assertTrue(result.errors.any{it.contains("win32u.so") && it.contains("missing or empty")})
   root.deleteRecursively()
  }
  @Test fun rejectsWrongArchitectureNtdllEvenWhenWineDirectoryHashMatches(){
