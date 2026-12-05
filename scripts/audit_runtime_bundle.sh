@@ -32,6 +32,9 @@ check_pe(){
 check_elf "$ROOT/box64/bin/box64" AArch64
 check_elf "$ROOT/wine/bin/wine64" 'X86-64'
 check_elf "$ROOT/wine/bin/wineserver" 'X86-64'
+for module in ntdll.so win32u.so; do
+  check_shared "$ROOT/wine/lib/wine/x86_64-unix/$module" 'X86-64'
+done
 count=0
 while IFS= read -r -d '' lib; do
   check_shared "$lib" 'X86-64'
