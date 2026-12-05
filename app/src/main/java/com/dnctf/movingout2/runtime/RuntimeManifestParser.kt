@@ -69,12 +69,14 @@ class RuntimeManifestParser {
         verify("wineLib", "wine/lib/wine", true, "DIRECTORY_SHA256_X86_64", directory = true)
         verify("guestGlibc", "wine/lib/x86_64-linux-gnu", true, "DIRECTORY_SHA256_X86_64", directory = true)
         files["wineLib"]?.let { wineLibraryDirectory ->
-            val ntdll = File(wineLibraryDirectory, "x86_64-unix/ntdll.so")
-            when {
-                !ntdll.isFile || ntdll.length() <= 0L ->
-                    errors += "Required Wine Unix module x86_64-unix/ntdll.so missing or empty."
-                !RuntimeBinaryInspector.matches(ntdll, RuntimeBinaryInspector.ELF64_X86_64_SHARED) ->
-                    errors += "Required Wine Unix module ntdll.so is not ELF64 x86-64 shared."
+            for (moduleName in listOf("ntdll.so", "win32u.so")) {
+                val module = File(wineLibraryDirectory, "x86_64-unix/$moduleName")
+                when {
+                    !module.isFile || module.length() <= 0L ->
+                        errors += "Required Wine Unix module x86_64-unix/$moduleName missing or empty."
+                    !RuntimeBinaryInspector.matches(module, RuntimeBinaryInspector.ELF64_X86_64_SHARED) ->
+                        errors += "Required Wine Unix module $moduleName is not ELF64 x86-64 shared."
+                }
             }
         }
         verify("d3d11", "dxvk/x64/d3d11.dll", true, RuntimeBinaryInspector.PE32_PLUS_X86_64)
