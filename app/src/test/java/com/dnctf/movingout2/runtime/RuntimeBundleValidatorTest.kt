@@ -146,6 +146,9 @@ class RuntimeBundleValidatorTest {
             parentFile.mkdirs()
             writeBytes(arm64Elf(machine = 62).also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(24, 0L) })
         }
+        File(libraryDirectory, "x86_64-unix/win32u.so").writeBytes(
+            arm64Elf(machine = 62).also { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).putLong(24, 0L) }
+        )
         components.put(
             "wineLib",
             JSONObject()
@@ -206,6 +209,21 @@ class RuntimeBundleValidatorTest {
         val report = RuntimeBundleValidator().validate(root)
         assertEquals(RuntimeBundleStatus.INCOMPLETE, report.status)
         assertTrue(report.blockers.any { it.contains("ntdll.so") && it.contains("missing or empty") })
+        root.deleteRecursively()
+    }
+
+    @Test fun rejectsMissingWineWin32uEvenWhenDirectoryHashMatches() {
+        val root = jsonManifestBundle()
+        val win32u = File(root, "wine/lib/wine/x86_64-unix/win32u.so")
+        assertTrue(win32u.delete())
+        val manifest = JSONObject(File(root, "runtime-manifest.json").readText())
+        manifest.getJSONObject("components").getJSONObject("wineLib")
+            .put("sha256", directorySha256(File(root, "wine/lib/wine")))
+        File(root, "runtime-manifest.json").writeText(manifest.toString())
+
+        val report = RuntimeBundleValidator().validate(root)
+        assertEquals(RuntimeBundleStatus.INCOMPLETE, report.status)
+        assertTrue(report.blockers.any { it.contains("win32u.so") && it.contains("missing or empty") })
         root.deleteRecursively()
     }
 
