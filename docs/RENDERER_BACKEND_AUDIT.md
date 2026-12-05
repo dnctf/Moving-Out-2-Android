@@ -76,11 +76,18 @@ Turnip has community builds targeting Adreno 6xx, including A650/A660-specific f
 
 | Device target | GPU | Expected driver family | Required proof |
 |---|---|---|---|
-| Snapdragon 855 | Adreno 640 | Qualcomm system Vulkan / Mesa Turnip | Vulkan feature report, compositor test frame, Xwayland test client, Wine X11 window, DXVK D3D11 device |
+| Snapdragon 855 | Adreno 640 | Qualcomm system Vulkan / Mesa Turnip | Vulkan feature report, compositor test frame, embedded X11 test client, Wine X11 window, DXVK D3D11 device |
 | Snapdragon 865 | Adreno 650 | Qualcomm system Vulkan / Mesa Turnip | Same tests; separately record driver version and thermal behavior |
 | Snapdragon 888 | Adreno 660 | Qualcomm system Vulkan / Mesa Turnip | Same tests; this is the user's available primary test class, but no new device run is claimed here |
 
 No FPS, power, thermal, or gameplay compatibility numbers are asserted. These require physical devices and repeatable test conditions.
+
+## Implementation snapshot (2026-12-05)
+
+- The native AHardwareBuffer transport smoke test allocates a CPU-readable/writable RGBA buffer, transfers its handle over an AF_UNIX `SOCK_SEQPACKET` socket using `AHardwareBuffer_sendHandleToUnixSocket`/`AHardwareBuffer_recvHandleFromUnixSocket`, verifies dimensions/format, then performs CPU lock/write/unlock. This verifies handle transport and CPU access only.
+- The current `vulkan_probe.cpp` does **not** enumerate or enable `VK_ANDROID_external_memory_android_hardware_buffer`, resolve `vkGetAndroidHardwareBufferPropertiesANDROID`, query AHB external-memory properties, create an imported Vulkan image, allocate/bind imported memory, or present an imported guest buffer.
+- No DRI3 1.2 `PixmapFromBuffers` or Present implementation, embedded X11 server, or Wine X11 window bridge is present in the current application source. The generated Android swapchain clear/present remains a one-shot surface test, not a continuous renderer.
+- Therefore the next executable graphics milestone is an isolated native AHB-to-Vulkan import probe with format/usage and memory-type validation, followed by a repeated host-surface presenter test. DRI3 and Wine integration remain gated on those proofs.
 
 ## Implementation gates
 
@@ -94,7 +101,7 @@ No FPS, power, thermal, or gameplay compatibility numbers are asserted. These re
 
 ### P0-B — X11 guest proof
 
-- Start Xwayland and wait for its X11 socket and Wayland connection to become ready.
+- Start the embedded Android X11 server and wait for its private Unix-domain listener and core-protocol readiness. Do not insert Xwayland or a Wayland compositor into this Box64/x86_64 Wine path.
 - Set `DISPLAY` and `XAUTHORITY` only in the Wine session environment.
 - Verify Wine selects `winex11.drv`, creates a window, and that the compositor receives and presents it.
 - Verify surface destruction, Activity pause/resume, orientation change, and process shutdown do not leave stale sockets or native windows.
