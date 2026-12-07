@@ -1,12 +1,14 @@
 package com.dnctf.movingout2.installation
 
 import java.io.IOException
+import java.text.Normalizer
 
 internal class ZipEntryPathRegistry {
     private val seen = HashSet<String>()
     fun register(raw: String): String {
         val normalized = ZipEntryPath.normalize(raw)
-        if (!seen.add(normalized.lowercase(java.util.Locale.ROOT))) throw IOException("Duplicate ZIP entry: $normalized")
+        val collisionKey = Normalizer.normalize(normalized, Normalizer.Form.NFKC).lowercase(java.util.Locale.ROOT)
+        if (!seen.add(collisionKey)) throw IOException("Duplicate ZIP entry: $normalized")
         return normalized
     }
 }
