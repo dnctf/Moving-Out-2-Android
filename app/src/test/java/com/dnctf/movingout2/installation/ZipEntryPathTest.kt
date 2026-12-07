@@ -23,6 +23,12 @@ class ZipEntryPathTest {
         try { registry.register("game/file.dat"); fail("Expected duplicate rejection") }
         catch (e: java.io.IOException) { /* expected */ }
     }
+    @Test fun rejectsUnicodeCompatibilityDuplicates() {
+        val registry = ZipEntryPathRegistry()
+        registry.register("Game/File.dat")
+        try { registry.register("Ｇａｍｅ／Ｆｉｌｅ．ｄａｔ"); fail("Expected NFKC duplicate rejection") }
+        catch (e: java.io.IOException) { /* expected */ }
+    }
     @Test fun rejectsTraversal() {
         reject("../escape.txt")
         reject("Game/../../escape.txt")
