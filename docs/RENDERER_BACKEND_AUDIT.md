@@ -24,7 +24,7 @@ This architecture is grounded in the documented WinNative X11 path and its DRI3/
 Source inspection of `.github/workflows/build-runtime.yml`, `scripts/package_runtime_bundle.sh`, `scripts/write_runtime_manifest.py`, `VulkanCapabilities.kt`, `TurnipIcdConfig.kt`, `VulkanNativeProbe.kt`, and `WineSessionSupervisor.kt` shows:
 
 - Box64 is ARM64; Wine and its guest libraries are x86_64 ELF/glibc.
-- The runtime workflow currently downloads **DXVK 3.1.1** and packages its x64 `d3d11.dll` and `dxgi.dll`.
+- The runtime workflow currently pins **DXVK 2.7.1** (`v2.7.1/dxvk-2.7.1.tar.gz`) and verifies the archive against SHA-256 `d85ce7c79f57ecd765aaa1b9e7007cb875e6fde9f6d331df799bce73d513ce87` before packaging its x64 `d3d11.dll` and `dxgi.dll` (verified against `.github/workflows/build-runtime.yml` on `main`, 2026-12-08).
 - The packager accepts an optional `--turnip-so`, and the manifest can describe Turnip, but the current `build-runtime.yml` invocation does **not** pass `--turnip-so`. The normal workflow therefore does not include Turnip.
 - `TurnipIcdConfig.rewrite()` only rewrites a JSON `library_path`; it does not load or install a Vulkan ICD into Android's system Vulkan loader.
 - `VulkanCapabilities.probe()` explicitly records Turnip as unverified. `VulkanNativeProbe` queries the active Android Vulkan loader/device; it does not prove a bundled Turnip library is selected.
@@ -193,3 +193,12 @@ The earlier “next milestone” paragraph should therefore be read as a staged 
 ### CI and artifact evidence boundary
 
 At the time of this addendum, the original baseline runs Android CI #1043 and Build Runtime Bundle #315 completed successfully on `0f91ddd18bb4aafa8e62a5a80b8a2cb7388c85c6`. The later implementation head `69ab80e79710284b49aa2bc1aae062df8497551e` has its own Android CI #1049 and Build Runtime Bundle #320 runs; their results must be read independently. Do not reuse the baseline APK as evidence for the later source SHA.
+
+
+## Runtime workflow recheck — 2026-12-08
+
+- Corrected the stale DXVK version statement above: the current workflow pins DXVK **2.7.1**, not 3.1.1, and verifies the archive SHA-256 before extracting the x64 DLLs.
+- The packager still accepts optional `--turnip-so`; the current workflow invocation still does not pass it. No Turnip binary is thereby activated or proven.
+- Latest observed `main` baseline for this recheck: `d3dd8b5bfd7cf5cd5cc3c03d8efdc0f373c3f0c3`. Android CI run #1059 and Build Runtime Bundle run #328 completed successfully for this exact SHA. Their artifacts were uploaded; the Android artifact ZIP digest is `1ea898f1413d557bddc74259e561aebf5e8c1c325846ee6ed8878a7fba8202db`, and runtime artifact ZIP digest is `9a8a69d709e59562367d23ad2371ca2c726aa63c16c686cff86e2e74eb64adc2`.
+- Runtime job logs confirm the APK's embedded Box64 binary matches the runtime manifest at SHA-256 `d287dc0b4b64b92fd52b173aefe600156e89a491b6f1b6e531622dd184c05595`. This verifies APK/runtime Box64 identity, not device execution.
+- This recheck does not change the renderer gate: the AHardwareBuffer transport smoke test uses a same-process `socketpair`; no Vulkan AHB import, DRI3/Present, embedded X11 server, Wine X11 window, or game presenter has been implemented.
