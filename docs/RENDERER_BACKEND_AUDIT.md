@@ -202,3 +202,13 @@ At the time of this addendum, the original baseline runs Android CI #1043 and Bu
 - Latest observed `main` baseline for this recheck: `d3dd8b5bfd7cf5cd5cc3c03d8efdc0f373c3f0c3`. Android CI run #1059 and Build Runtime Bundle run #328 completed successfully for this exact SHA. Their artifacts were uploaded; the Android artifact ZIP digest is `1ea898f1413d557bddc74259e561aebf5e8c1c325846ee6ed8878a7fba8202db`, and runtime artifact ZIP digest is `9a8a69d709e59562367d23ad2371ca2c726aa63c16c686cff86e2e74eb64adc2`.
 - Runtime job logs confirm the APK's embedded Box64 binary matches the runtime manifest at SHA-256 `d287dc0b4b64b92fd52b173aefe600156e89a491b6f1b6e531622dd184c05595`. This verifies APK/runtime Box64 identity, not device execution.
 - This recheck does not change the renderer gate: the AHardwareBuffer transport smoke test uses a same-process `socketpair`; no Vulkan AHB import, DRI3/Present, embedded X11 server, Wine X11 window, or game presenter has been implemented.
+
+
+## Execution recheck — 2026-12-09
+
+- Branch head inspected: `main` at `924c2944e1b674c94aa1382e3bd99bbe38bfc123`.
+- Android CI run #1060 for this exact SHA completed successfully (run ID `48064949344`; job `build`, conclusion `success`). Its uploaded artifact `moving-out-2-android-alpha` is 17,621,092 bytes; GitHub artifact ZIP digest: `sha256:14cb65cfc1fd9c37047a0719d7bb657078d3d7a5a2ae2725fdb72288b190e672`. This is an artifact archive digest, not a raw APK digest.
+- The commit `924c2944` changes this audit document only. Build Runtime Bundle did not trigger for that docs-only path, so no runtime-bundle result is inferred for this SHA. The most recent runtime bundle evidence remains run #328 on `d3dd8b5bfd7cf5cd5cc3c03d8efdc0f373c3f0c3`.
+- Re-inspected native probe at current `main`: it enumerates device extension names and reports device API/identity; it still does not query AHB external-memory properties, create/import an external Vulkan image, allocate/bind imported memory, or present an imported buffer. The Surface test still submits a generated clear frame once; no persistent game-frame loop is attached to Wine.
+- Re-inspected requested controller audit commits: `eef6d77017bc0c5363fbad5af12fe93ba3b48ef9` is the GamepadTranslator Kotlin compilation fix; `935647cac9fbe2ef9801d111145b9b70dfcde764` fixes RectF width/height accessor usage. These are source-history checks, not physical controller tests.
+- No new native renderer/controller implementation or physical-device verification was performed in this recheck. The exact blockers remain Vulkan AHB import, embedded X11 client/server, DRI3 1.2 + Present, persistent Android presenter, Wine X11 window, and DXVK/game frame proof.
