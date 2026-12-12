@@ -348,48 +348,68 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeSwapchainNative(JNIEnv
     std::vector<VkPhysicalDevice> physicalDevices(devCount);
     vkEnumeratePhysicalDevices(instance, &devCount, physicalDevices.data());
 
-    VkPhysicalDevice chosenPhysDev = physicalDevices[0];
+    VkPhysicalDevice chosenPhysDev = VK_NULL_HANDLE;
     uint32_t chosenQueueFamily = UINT32_MAX;
+    bool sawGraphicsPresentQueue = false;
+    bool sawSwapchainExtension = false;
 
-    uint32_t qfCount = 0;
-    vkGetPhysicalDeviceQueueFamilyProperties(chosenPhysDev, &qfCount, nullptr);
-    std::vector<VkQueueFamilyProperties> qfProps(qfCount);
-    vkGetPhysicalDeviceQueueFamilyProperties(chosenPhysDev, &qfCount, qfProps.data());
+    // A device is usable for this Surface only when the same physical device
+    // exposes both a graphics+present queue and VK_KHR_swapchain. Do not assume
+    // the first enumerated device is the one Android can present to.
+    for (const VkPhysicalDevice candidate : physicalDevices) {
+        uint32_t qfCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &qfCount, nullptr);
+        if (qfCount == 0) continue;
 
-    for (uint32_t i = 0; i < qfCount; ++i) {
-        VkBool32 presentSupport = VK_FALSE;
-        vkGetPhysicalDeviceSurfaceSupportKHR(chosenPhysDev, i, surfaceKHR, &presentSupport);
-        if ((qfProps[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && presentSupport == VK_TRUE) {
-            chosenQueueFamily = i;
-            break;
+        std::vector<VkQueueFamilyProperties> qfProps(qfCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &qfCount, qfProps.data());
+        uint32_t candidateQueueFamily = UINT32_MAX;
+        for (uint32_t i = 0; i < qfCount; ++i) {
+            if ((qfProps[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0) continue;
+            VkBool32 presentSupport = VK_FALSE;
+            const VkResult supportResult =
+                vkGetPhysicalDeviceSurfaceSupportKHR(candidate, i, surfaceKHR, &presentSupport);
+            if (supportResult == VK_SUCCESS && presentSupport == VK_TRUE) {
+                candidateQueueFamily = i;
+                break;
+            }
         }
+        if (candidateQueueFamily == UINT32_MAX) continue;
+        sawGraphicsPresentQueue = true;
+
+        uint32_t devExtCount = 0;
+        VkResult extResult =
+            vkEnumerateDeviceExtensionProperties(candidate, nullptr, &devExtCount, nullptr);
+        if (extResult != VK_SUCCESS) continue;
+        std::vector<VkExtensionProperties> devExts(devExtCount);
+        if (devExtCount > 0) {
+            extResult = vkEnumerateDeviceExtensionProperties(
+                candidate, nullptr, &devExtCount, devExts.data());
+            if (extResult != VK_SUCCESS) continue;
+        }
+        const bool hasSwapchainExt = std::any_of(
+            devExts.begin(), devExts.end(), [](const VkExtensionProperties& extension) {
+                return std::strcmp(extension.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0;
+            });
+        if (!hasSwapchainExt) continue;
+        sawSwapchainExtension = true;
+
+        chosenPhysDev = candidate;
+        chosenQueueFamily = candidateQueueFamily;
+        break;
     }
-    if (chosenQueueFamily == UINT32_MAX) {
+
+    if (chosenPhysDev == VK_NULL_HANDLE) {
         vkDestroySurfaceKHR(instance, surfaceKHR, nullptr);
         vkDestroyInstance(instance, nullptr);
         ANativeWindow_release(window);
-        return env->NewStringUTF("status=error;detail=no_graphics_present_queue_family");
-    }
-
-    // 5. Verify swapchain device extension
-    uint32_t devExtCount = 0;
-    vkEnumerateDeviceExtensionProperties(chosenPhysDev, nullptr, &devExtCount, nullptr);
-    std::vector<VkExtensionProperties> devExts(devExtCount);
-    if (devExtCount > 0) {
-        vkEnumerateDeviceExtensionProperties(chosenPhysDev, nullptr, &devExtCount, devExts.data());
-    }
-    bool hasSwapchainExt = false;
-    for (const auto& e : devExts) {
-        if (std::strcmp(e.extensionName, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0) {
-            hasSwapchainExt = true;
-            break;
+        if (!sawGraphicsPresentQueue) {
+            return env->NewStringUTF("status=error;detail=no_graphics_present_queue_family");
         }
-    }
-    if (!hasSwapchainExt) {
-        vkDestroySurfaceKHR(instance, surfaceKHR, nullptr);
-        vkDestroyInstance(instance, nullptr);
-        ANativeWindow_release(window);
-        return env->NewStringUTF("status=error;detail=device_missing_swapchain_extension");
+        if (!sawSwapchainExtension) {
+            return env->NewStringUTF("status=error;detail=device_missing_swapchain_extension");
+        }
+        return env->NewStringUTF("status=error;detail=no_surface_compatible_device");
     }
 
     // 6. Create VkDevice
