@@ -65,9 +65,21 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(devices[0], &props);
     uint32_t extCount = 0;
-    vkEnumerateDeviceExtensionProperties(devices[0], nullptr, &extCount, nullptr);
+    VkResult extResult = vkEnumerateDeviceExtensionProperties(devices[0], nullptr, &extCount, nullptr);
+    if (extResult != VK_SUCCESS) {
+        out << "status=device_extension_enumeration_failed;vkResult=" << static_cast<int>(extResult);
+        vkDestroyInstance(instance, nullptr);
+        return env->NewStringUTF(out.str().c_str());
+    }
     std::vector<VkExtensionProperties> ext(extCount);
-    if (extCount) vkEnumerateDeviceExtensionProperties(devices[0], nullptr, &extCount, ext.data());
+    if (extCount) {
+        extResult = vkEnumerateDeviceExtensionProperties(devices[0], nullptr, &extCount, ext.data());
+        if (extResult != VK_SUCCESS) {
+            out << "status=device_extension_enumeration_failed;vkResult=" << static_cast<int>(extResult);
+            vkDestroyInstance(instance, nullptr);
+            return env->NewStringUTF(out.str().c_str());
+        }
+    }
     std::vector<std::string> names;
     names.reserve(extCount);
     for (const auto& e : ext) names.emplace_back(e.extensionName);
@@ -76,7 +88,48 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         << ";deviceApi=" << version(props.apiVersion)
         << ";driverVersionRaw=0x" << std::hex << props.driverVersion << std::dec
         << ";deviceType=" << static_cast<int>(props.deviceType)
-        << ";deviceExtensions=" << join(names);
+        << ";deviceExtensions=" << join(names)
+        << ";physicalDeviceCount=" << count;
+    // Report AHardwareBuffer-related extension availability for every enumerated
+    // device. This is discovery only: it does not enable the extension, query
+    // import properties, create an external image, or prove that import works.
+    for (uint32_t i = 0; i < count; ++i) {
+        VkPhysicalDeviceProperties deviceProps{};
+        vkGetPhysicalDeviceProperties(devices[i], &deviceProps);
+        uint32_t deviceExtCount = 0;
+        VkResult deviceExtResult =
+            vkEnumerateDeviceExtensionProperties(devices[i], nullptr, &deviceExtCount, nullptr);
+        if (deviceExtResult != VK_SUCCESS) {
+            out << ";device" << i << "ExtensionQuery=error_" << static_cast<int>(deviceExtResult);
+            continue;
+        }
+        std::vector<VkExtensionProperties> deviceExts(deviceExtCount);
+        if (deviceExtCount > 0) {
+            deviceExtResult = vkEnumerateDeviceExtensionProperties(
+                devices[i], nullptr, &deviceExtCount, deviceExts.data());
+            if (deviceExtResult != VK_SUCCESS) {
+                out << ";device" << i << "ExtensionQuery=error_" << static_cast<int>(deviceExtResult);
+                continue;
+            }
+        }
+        bool hasAhbImport = false;
+        bool hasExternalMemory = false;
+        bool hasDedicatedAllocation = false;
+        for (const auto& extension : deviceExts) {
+            const char* name = extension.extensionName;
+            if (std::strcmp(name, "VK_ANDROID_external_memory_android_hardware_buffer") == 0)
+                hasAhbImport = true;
+            else if (std::strcmp(name, "VK_KHR_external_memory") == 0)
+                hasExternalMemory = true;
+            else if (std::strcmp(name, "VK_KHR_dedicated_allocation") == 0)
+                hasDedicatedAllocation = true;
+        }
+        out << ";device" << i << "Name=" << clean(deviceProps.deviceName)
+            << ";device" << i << "Api=" << version(deviceProps.apiVersion)
+            << ";device" << i << "AhbImportExtension=" << (hasAhbImport ? 1 : 0)
+            << ";device" << i << "ExternalMemoryExtension=" << (hasExternalMemory ? 1 : 0)
+            << ";device" << i << "DedicatedAllocationExtension=" << (hasDedicatedAllocation ? 1 : 0);
+    }
     vkDestroyInstance(instance, nullptr);
     return env->NewStringUTF(out.str().c_str());
 }
