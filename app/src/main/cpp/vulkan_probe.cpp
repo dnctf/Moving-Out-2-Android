@@ -113,22 +113,30 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             }
         }
         bool hasAhbImport = false;
-        bool hasExternalMemory = false;
-        bool hasDedicatedAllocation = false;
+        bool hasExternalMemoryExtension = false;
+        bool hasDedicatedAllocationExtension = false;
         for (const auto& extension : deviceExts) {
             const char* name = extension.extensionName;
             if (std::strcmp(name, "VK_ANDROID_external_memory_android_hardware_buffer") == 0)
                 hasAhbImport = true;
             else if (std::strcmp(name, "VK_KHR_external_memory") == 0)
-                hasExternalMemory = true;
+                hasExternalMemoryExtension = true;
             else if (std::strcmp(name, "VK_KHR_dedicated_allocation") == 0)
-                hasDedicatedAllocation = true;
+                hasDedicatedAllocationExtension = true;
         }
+        // These KHR extensions are promoted to Vulkan 1.1 core. Report the
+        // advertised names separately from the effective core-or-extension support.
+        const bool externalMemoryAvailable =
+            deviceProps.apiVersion >= VK_API_VERSION_1_1 || hasExternalMemoryExtension;
+        const bool dedicatedAllocationAvailable =
+            deviceProps.apiVersion >= VK_API_VERSION_1_1 || hasDedicatedAllocationExtension;
         out << ";device" << i << "Name=" << clean(deviceProps.deviceName)
             << ";device" << i << "Api=" << version(deviceProps.apiVersion)
             << ";device" << i << "AhbImportExtension=" << (hasAhbImport ? 1 : 0)
-            << ";device" << i << "ExternalMemoryExtension=" << (hasExternalMemory ? 1 : 0)
-            << ";device" << i << "DedicatedAllocationExtension=" << (hasDedicatedAllocation ? 1 : 0);
+            << ";device" << i << "ExternalMemoryExtension=" << (hasExternalMemoryExtension ? 1 : 0)
+            << ";device" << i << "DedicatedAllocationExtension=" << (hasDedicatedAllocationExtension ? 1 : 0)
+            << ";device" << i << "ExternalMemoryAvailable=" << (externalMemoryAvailable ? 1 : 0)
+            << ";device" << i << "DedicatedAllocationAvailable=" << (dedicatedAllocationAvailable ? 1 : 0);
     }
     vkDestroyInstance(instance, nullptr);
     return env->NewStringUTF(out.str().c_str());
