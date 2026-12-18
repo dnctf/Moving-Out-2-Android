@@ -64,7 +64,7 @@ class VulkanSurfaceTestActivity : Activity() {
                         ?: "status=error;detail=native_probe_unavailable"
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) {
-                            status.text = "Vulkan AHardwareBuffer import: $result\\n\\nA PASS verifies allocation, external image creation, memory import and bind on this device; it does not verify cross-process DRI3 or presentation."
+                            status.text = "Vulkan AHardwareBuffer import: $result\n\nA PASS verifies allocation, external image creation, memory import and bind on this device; it does not verify cross-process DRI3 or presentation."
                             isEnabled = true
                         }
                     }
