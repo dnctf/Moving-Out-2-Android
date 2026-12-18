@@ -19,11 +19,16 @@ object VulkanNativeProbe {
     private external fun probeNative(): String
     private external fun probeSwapchainNative(surface: Any): String
     private external fun probeHardwareBufferTransportNative(): String
+    private external fun probeHardwareBufferVulkanImportNative(): String
 
     fun runProbe(): String? = if (loaded) runCatching { probeNative() }.getOrNull() else null
 
     fun probeHardwareBufferTransport(): String? =
         if (loaded) runCatching { probeHardwareBufferTransportNative() }.getOrNull() else null
+
+    /** Attempts a real Vulkan external-memory import and image memory bind. */
+    fun probeHardwareBufferVulkanImport(): String? =
+        if (loaded) runCatching { probeHardwareBufferVulkanImportNative() }.getOrNull() else null
 
     fun probeSwapchain(surface: Any): SwapchainProbeResult {
         if (!loaded) {
