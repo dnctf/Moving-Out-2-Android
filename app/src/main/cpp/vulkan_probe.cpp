@@ -786,3 +786,200 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferTranspor
 
     return finish("status=ok;transport=unix_scm_rights;description=match;cpuLock=success;cpuUnlock=success");
 }
+
+
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanImportNative(JNIEnv* env, jobject) {
+    VkInstance instance = VK_NULL_HANDLE;
+    VkDevice device = VK_NULL_HANDLE;
+    AHardwareBuffer* buffer = nullptr;
+    VkImage image = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    auto finish = [&](const std::string& result) -> jstring {
+        if (device != VK_NULL_HANDLE) {
+            if (image != VK_NULL_HANDLE) vkDestroyImage(device, image, nullptr);
+            if (memory != VK_NULL_HANDLE) vkFreeMemory(device, memory, nullptr);
+            vkDestroyDevice(device, nullptr);
+        }
+        if (buffer) AHardwareBuffer_release(buffer);
+        if (instance != VK_NULL_HANDLE) vkDestroyInstance(instance, nullptr);
+        return env->NewStringUTF(result.c_str());
+    };
+
+    VkApplicationInfo app{};
+    app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    app.pApplicationName = "MO2 AHardwareBuffer Vulkan Import Probe";
+    app.apiVersion = VK_API_VERSION_1_1;
+    VkInstanceCreateInfo instanceInfo{};
+    instanceInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    instanceInfo.pApplicationInfo = &app;
+    VkResult result = vkCreateInstance(&instanceInfo, nullptr, &instance);
+    if (result != VK_SUCCESS) {
+        return finish("status=unsupported;stage=instance_create;vkResult=" + std::to_string(result));
+    }
+
+    uint32_t deviceCount = 0;
+    result = vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr);
+    if (result != VK_SUCCESS || deviceCount == 0)
+        return finish("status=unsupported;stage=physical_device_enumeration");
+
+    std::vector<VkPhysicalDevice> physicalDevices(deviceCount);
+    result = vkEnumeratePhysicalDevices(instance, &deviceCount, physicalDevices.data());
+    if (result != VK_SUCCESS)
+        return finish("status=unsupported;stage=physical_device_enumeration");
+
+    VkPhysicalDevice physical = VK_NULL_HANDLE;
+    uint32_t queueFamily = UINT32_MAX;
+    for (VkPhysicalDevice candidate : physicalDevices) {
+        uint32_t extensionCount = 0;
+        if (vkEnumerateDeviceExtensionProperties(candidate, nullptr, &extensionCount, nullptr) != VK_SUCCESS)
+            continue;
+        std::vector<VkExtensionProperties> extensions(extensionCount);
+        if (extensionCount && vkEnumerateDeviceExtensionProperties(
+                candidate, nullptr, &extensionCount, extensions.data()) != VK_SUCCESS)
+            continue;
+        const bool ahbExtension = std::any_of(extensions.begin(), extensions.end(),
+            [](const VkExtensionProperties& extension) {
+                return std::strcmp(extension.extensionName,
+                    VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME) == 0;
+            });
+        if (!ahbExtension) continue;
+        uint32_t familyCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &familyCount, nullptr);
+        std::vector<VkQueueFamilyProperties> families(familyCount);
+        if (familyCount) vkGetPhysicalDeviceQueueFamilyProperties(candidate, &familyCount, families.data());
+        for (uint32_t i = 0; i < familyCount; ++i) {
+            if (families[i].queueCount > 0) {
+                physical = candidate;
+                queueFamily = i;
+                break;
+            }
+        }
+        if (physical != VK_NULL_HANDLE) break;
+    }
+    if (physical == VK_NULL_HANDLE)
+        return finish("status=unsupported;stage=ahb_extension_or_queue_missing");
+
+    const float priority = 1.0f;
+    VkDeviceQueueCreateInfo queueInfo{};
+    queueInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    queueInfo.queueFamilyIndex = queueFamily;
+    queueInfo.queueCount = 1;
+    queueInfo.pQueuePriorities = &priority;
+    const char* enabledExtensions[] = {
+        VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME
+    };
+    VkDeviceCreateInfo deviceInfo{};
+    deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    deviceInfo.queueCreateInfoCount = 1;
+    deviceInfo.pQueueCreateInfos = &queueInfo;
+    deviceInfo.enabledExtensionCount = 1;
+    deviceInfo.ppEnabledExtensionNames = enabledExtensions;
+    result = vkCreateDevice(physical, &deviceInfo, nullptr, &device);
+    if (result != VK_SUCCESS)
+        return finish("status=unsupported;stage=device_create;vkResult=" + std::to_string(result));
+
+    auto getAhbProperties = reinterpret_cast<PFN_vkGetAndroidHardwareBufferPropertiesANDROID>(
+        vkGetDeviceProcAddr(device, "vkGetAndroidHardwareBufferPropertiesANDROID"));
+    if (!getAhbProperties)
+        return finish("status=unsupported;stage=ahb_properties_entrypoint_missing");
+
+    AHardwareBuffer_Desc description{};
+    description.width = 16;
+    description.height = 16;
+    description.layers = 1;
+    description.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+    description.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
+                        AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT;
+    const int allocationResult = AHardwareBuffer_allocate(&description, &buffer);
+    if (allocationResult != 0 || !buffer)
+        return finish("status=unsupported;stage=ahb_allocate;result=" + std::to_string(allocationResult));
+
+    VkAndroidHardwareBufferPropertiesANDROID ahbProperties{};
+    ahbProperties.sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID;
+    result = getAhbProperties(device, buffer, &ahbProperties);
+    if (result != VK_SUCCESS || ahbProperties.memoryTypeBits == 0)
+        return finish("status=unsupported;stage=ahb_memory_properties;vkResult=" + std::to_string(result));
+
+    VkPhysicalDeviceExternalImageFormatInfo externalInfo{};
+    externalInfo.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO;
+    externalInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+    VkPhysicalDeviceImageFormatInfo2 formatInfo{};
+    formatInfo.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2;
+    formatInfo.pNext = &externalInfo;
+    formatInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+    formatInfo.type = VK_IMAGE_TYPE_2D;
+    formatInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    formatInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    formatInfo.flags = 0;
+    VkExternalImageFormatProperties externalProperties{};
+    externalProperties.sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES;
+    VkImageFormatProperties2 imageFormatProperties{};
+    imageFormatProperties.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2;
+    imageFormatProperties.pNext = &externalProperties;
+    result = vkGetPhysicalDeviceImageFormatProperties2(physical, &formatInfo, &imageFormatProperties);
+    if (result != VK_SUCCESS)
+        return finish("status=unsupported;stage=external_image_format_query;vkResult=" + std::to_string(result));
+    if ((externalProperties.externalMemoryProperties.externalMemoryFeatures &
+         VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) == 0)
+        return finish("status=unsupported;stage=ahb_format_not_importable");
+
+    VkExternalMemoryImageCreateInfo externalImageInfo{};
+    externalImageInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
+    externalImageInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
+    VkImageCreateInfo imageInfo{};
+    imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    imageInfo.pNext = &externalImageInfo;
+    imageInfo.imageType = VK_IMAGE_TYPE_2D;
+    imageInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
+    imageInfo.extent = {description.width, description.height, 1};
+    imageInfo.mipLevels = 1;
+    imageInfo.arrayLayers = 1;
+    imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    imageInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    result = vkCreateImage(device, &imageInfo, nullptr, &image);
+    if (result != VK_SUCCESS)
+        return finish("status=unsupported;stage=external_image_create;vkResult=" + std::to_string(result));
+
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device, image, &requirements);
+    const uint32_t compatibleTypes = requirements.memoryTypeBits & ahbProperties.memoryTypeBits;
+    if (compatibleTypes == 0)
+        return finish("status=unsupported;stage=memory_type_intersection_empty");
+
+    VkPhysicalDeviceMemoryProperties memoryProperties{};
+    vkGetPhysicalDeviceMemoryProperties(physical, &memoryProperties);
+    uint32_t memoryType = UINT32_MAX;
+    for (uint32_t i = 0; i < memoryProperties.memoryTypeCount; ++i) {
+        if ((compatibleTypes & (1U << i)) != 0) { memoryType = i; break; }
+    }
+    if (memoryType == UINT32_MAX)
+        return finish("status=unsupported;stage=no_compatible_memory_type");
+
+    VkImportAndroidHardwareBufferInfoANDROID importInfo{};
+    importInfo.sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID;
+    importInfo.buffer = buffer;
+    VkMemoryDedicatedAllocateInfo dedicatedInfo{};
+    dedicatedInfo.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+    dedicatedInfo.pNext = &importInfo;
+    dedicatedInfo.image = image;
+    VkMemoryAllocateInfo memoryInfo{};
+    memoryInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    memoryInfo.pNext = &dedicatedInfo;
+    memoryInfo.allocationSize = ahbProperties.allocationSize;
+    memoryInfo.memoryTypeIndex = memoryType;
+    result = vkAllocateMemory(device, &memoryInfo, nullptr, &memory);
+    if (result != VK_SUCCESS)
+        return finish("status=unsupported;stage=ahb_memory_import;vkResult=" + std::to_string(result));
+    result = vkBindImageMemory(device, image, memory, 0);
+    if (result != VK_SUCCESS)
+        return finish("status=unsupported;stage=image_memory_bind;vkResult=" + std::to_string(result));
+
+    return finish("status=ok;ahbImport=success;imageCreate=success;memoryBind=success;allocationSize=" +
+        std::to_string(ahbProperties.allocationSize) + ";memoryTypeBits=" +
+        std::to_string(ahbProperties.memoryTypeBits));
+}
