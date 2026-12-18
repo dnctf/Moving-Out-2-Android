@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.Surface
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -53,6 +54,32 @@ class VulkanSurfaceTestActivity : Activity() {
                 }
             }
         }
+        val importButton = Button(this).apply {
+            text = "Run Vulkan AHardwareBuffer import test"
+            setOnClickListener {
+                isEnabled = false
+                status.text = "Testing Vulkan external-memory import and image binding…"
+                probeExecutor.execute {
+                    val result = VulkanNativeProbe.probeHardwareBufferVulkanImport()
+                        ?: "status=error;detail=native_probe_unavailable"
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            status.text = "Vulkan AHardwareBuffer import: $result\\n\\nA PASS verifies allocation, external image creation, memory import and bind on this device; it does not verify cross-process DRI3 or presentation."
+                            isEnabled = true
+                        }
+                    }
+                }
+            }
+        }
+        val diagnosticButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(importButton, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            addView(ahbButton, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(surfaceHost, FrameLayout.LayoutParams(
@@ -64,7 +91,7 @@ class VulkanSurfaceTestActivity : Activity() {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP
             ))
-            addView(ahbButton, FrameLayout.LayoutParams(
+            addView(diagnosticButtons, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
