@@ -807,13 +807,47 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
         return env->NewStringUTF(result.c_str());
     };
 
+    uint32_t loaderApiVersion = VK_API_VERSION_1_0;
+    auto enumerateInstanceVersion = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+        vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
+    if (enumerateInstanceVersion) enumerateInstanceVersion(&loaderApiVersion);
+    const uint32_t requestedApiVersion =
+        loaderApiVersion >= VK_API_VERSION_1_1 ? VK_API_VERSION_1_1 : VK_API_VERSION_1_0;
+
+    std::vector<const char*> instanceExtensions;
+    if (requestedApiVersion < VK_API_VERSION_1_1) {
+        uint32_t extensionCount = 0;
+        VkResult extensionResult =
+            vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr);
+        if (extensionResult != VK_SUCCESS)
+            return finish("status=unsupported;stage=instance_extension_enumeration");
+        std::vector<VkExtensionProperties> availableExtensions(extensionCount);
+        if (extensionCount > 0) {
+            extensionResult = vkEnumerateInstanceExtensionProperties(
+                nullptr, &extensionCount, availableExtensions.data());
+            if (extensionResult != VK_SUCCESS)
+                return finish("status=unsupported;stage=instance_extension_enumeration");
+        }
+        const bool hasProperties2 = std::any_of(
+            availableExtensions.begin(), availableExtensions.end(),
+            [](const VkExtensionProperties& extension) {
+                return std::strcmp(extension.extensionName,
+                    VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME) == 0;
+            });
+        if (!hasProperties2)
+            return finish("status=unsupported;stage=physical_device_properties2_unavailable");
+        instanceExtensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+    }
+
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "MO2 AHardwareBuffer Vulkan Import Probe";
-    app.apiVersion = VK_API_VERSION_1_1;
+    app.apiVersion = requestedApiVersion;
     VkInstanceCreateInfo instanceInfo{};
     instanceInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     instanceInfo.pApplicationInfo = &app;
+    instanceInfo.enabledExtensionCount = static_cast<uint32_t>(instanceExtensions.size());
+    instanceInfo.ppEnabledExtensionNames = instanceExtensions.data();
     VkResult result = vkCreateInstance(&instanceInfo, nullptr, &instance);
     if (result != VK_SUCCESS) {
         return finish("status=unsupported;stage=instance_create;vkResult=" + std::to_string(result));
@@ -918,7 +952,17 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     VkImageFormatProperties2 imageFormatProperties{};
     imageFormatProperties.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2;
     imageFormatProperties.pNext = &externalProperties;
-    result = vkGetPhysicalDeviceImageFormatProperties2(physical, &formatInfo, &imageFormatProperties);
+    auto getImageFormatProperties2 =
+        reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties2>(
+            vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceImageFormatProperties2"));
+    if (!getImageFormatProperties2) {
+        getImageFormatProperties2 =
+            reinterpret_cast<PFN_vkGetPhysicalDeviceImageFormatProperties2>(
+                vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceImageFormatProperties2KHR"));
+    }
+    if (!getImageFormatProperties2)
+        return finish("status=unsupported;stage=image_format_properties2_entrypoint_missing");
+    result = getImageFormatProperties2(physical, &formatInfo, &imageFormatProperties);
     if (result != VK_SUCCESS)
         return finish("status=unsupported;stage=external_image_format_query;vkResult=" + std::to_string(result));
     if ((externalProperties.externalMemoryProperties.externalMemoryFeatures &
