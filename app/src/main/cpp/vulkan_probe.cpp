@@ -926,10 +926,6 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     description.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
     description.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
                         AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT;
-    const int allocationResult = AHardwareBuffer_allocate(&description, &buffer);
-    if (allocationResult != 0 || !buffer)
-        return finish("status=unsupported;stage=ahb_allocate;result=" + std::to_string(allocationResult));
-
     VkAndroidHardwareBufferFormatPropertiesANDROID ahbFormatProperties{};
     ahbFormatProperties.sType =
         VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID;
@@ -959,8 +955,11 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     formatInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
     formatInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     formatInfo.flags = 0;
+    VkAndroidHardwareBufferUsageANDROID androidBufferUsage{};
+    androidBufferUsage.sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_USAGE_ANDROID;
     VkExternalImageFormatProperties externalProperties{};
     externalProperties.sType = VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES;
+    externalProperties.pNext = &androidBufferUsage;
     VkImageFormatProperties2 imageFormatProperties{};
     imageFormatProperties.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2;
     imageFormatProperties.pNext = &externalProperties;
@@ -986,6 +985,16 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     if (imageFormatProperties.imageFormatProperties.maxExtent.width < description.width ||
         imageFormatProperties.imageFormatProperties.maxExtent.height < description.height)
         return finish("status=unsupported;stage=ahb_extent_not_supported");
+    if (androidBufferUsage.androidHardwareBufferUsage == 0)
+        return finish("status=unsupported;stage=ahb_recommended_usage_empty");
+
+    // Use the Android-native usage mask returned for this exact Vulkan
+    // format/tiling/usage tuple. Do not assume generic GPU usage bits are
+    // optimal or sufficient on every Android Vulkan implementation.
+    description.usage = androidBufferUsage.androidHardwareBufferUsage;
+    const int allocationResult = AHardwareBuffer_allocate(&description, &buffer);
+    if (allocationResult != 0 || !buffer)
+        return finish("status=unsupported;stage=ahb_allocate;result=" + std::to_string(allocationResult));
 
     VkExternalMemoryImageCreateInfo externalImageInfo{};
     externalImageInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
@@ -1045,5 +1054,6 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
         std::to_string(static_cast<int>(ahbFormatProperties.format)) + ";formatFeatures=" +
         std::to_string(ahbFormatProperties.formatFeatures) + ";allocationSize=" +
         std::to_string(ahbProperties.allocationSize) + ";memoryTypeBits=" +
-        std::to_string(ahbProperties.memoryTypeBits));
+        std::to_string(ahbProperties.memoryTypeBits) + ";recommendedAhbUsage=" +
+        std::to_string(androidBufferUsage.androidHardwareBufferUsage));
 }
