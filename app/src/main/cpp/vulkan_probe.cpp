@@ -967,8 +967,10 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     if (imageFormatProperties.imageFormatProperties.maxExtent.width < description.width ||
         imageFormatProperties.imageFormatProperties.maxExtent.height < description.height)
         return finish("status=unsupported;stage=ahb_extent_not_supported");
-    if (androidBufferUsage.androidHardwareBufferUsage == 0)
-        return finish("status=unsupported;stage=ahb_recommended_usage_empty");
+    const uint64_t requiredAhbUsage =
+        AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT;
+    if ((androidBufferUsage.androidHardwareBufferUsage & requiredAhbUsage) != requiredAhbUsage)
+        return finish("status=unsupported;stage=ahb_recommended_gpu_usage_missing");
 
     // Use the Android-native usage mask returned for this exact Vulkan
     // format/tiling/usage tuple. Do not assume generic GPU usage bits are
