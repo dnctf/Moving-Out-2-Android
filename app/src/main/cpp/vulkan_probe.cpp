@@ -926,24 +926,6 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     description.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
     description.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE |
                         AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT;
-    VkAndroidHardwareBufferFormatPropertiesANDROID ahbFormatProperties{};
-    ahbFormatProperties.sType =
-        VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID;
-    VkAndroidHardwareBufferPropertiesANDROID ahbProperties{};
-    ahbProperties.sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID;
-    ahbProperties.pNext = &ahbFormatProperties;
-    result = getAhbProperties(device, buffer, &ahbProperties);
-    if (result != VK_SUCCESS || ahbProperties.memoryTypeBits == 0)
-        return finish("status=unsupported;stage=ahb_memory_properties;vkResult=" + std::to_string(result));
-    if (ahbFormatProperties.format != VK_FORMAT_R8G8B8A8_UNORM)
-        return finish("status=unsupported;stage=ahb_vk_format_mismatch;format=" +
-            std::to_string(static_cast<int>(ahbFormatProperties.format)));
-    const VkFormatFeatureFlags requiredFormatFeatures =
-        VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
-    if ((ahbFormatProperties.formatFeatures & requiredFormatFeatures) != requiredFormatFeatures)
-        return finish("status=unsupported;stage=ahb_format_features_missing;features=" +
-            std::to_string(ahbFormatProperties.formatFeatures));
-
     VkPhysicalDeviceExternalImageFormatInfo externalInfo{};
     externalInfo.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO;
     externalInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
@@ -995,6 +977,24 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     const int allocationResult = AHardwareBuffer_allocate(&description, &buffer);
     if (allocationResult != 0 || !buffer)
         return finish("status=unsupported;stage=ahb_allocate;result=" + std::to_string(allocationResult));
+
+    VkAndroidHardwareBufferFormatPropertiesANDROID ahbFormatProperties{};
+    ahbFormatProperties.sType =
+        VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_FORMAT_PROPERTIES_ANDROID;
+    VkAndroidHardwareBufferPropertiesANDROID ahbProperties{};
+    ahbProperties.sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID;
+    ahbProperties.pNext = &ahbFormatProperties;
+    result = getAhbProperties(device, buffer, &ahbProperties);
+    if (result != VK_SUCCESS || ahbProperties.memoryTypeBits == 0)
+        return finish("status=unsupported;stage=ahb_memory_properties;vkResult=" + std::to_string(result));
+    if (ahbFormatProperties.format != VK_FORMAT_R8G8B8A8_UNORM)
+        return finish("status=unsupported;stage=ahb_vk_format_mismatch;format=" +
+            std::to_string(static_cast<int>(ahbFormatProperties.format)));
+    const VkFormatFeatureFlags requiredFormatFeatures =
+        VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+    if ((ahbFormatProperties.formatFeatures & requiredFormatFeatures) != requiredFormatFeatures)
+        return finish("status=unsupported;stage=ahb_format_features_missing;features=" +
+            std::to_string(ahbFormatProperties.formatFeatures));
 
     VkExternalMemoryImageCreateInfo externalImageInfo{};
     externalImageInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
