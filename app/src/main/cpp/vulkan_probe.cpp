@@ -870,8 +870,12 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     for (VkPhysicalDevice candidate : physicalDevices) {
         VkPhysicalDeviceProperties candidateProperties{};
         vkGetPhysicalDeviceProperties(candidate, &candidateProperties);
+        // Core promotion is usable only up to the API version requested
+        // when creating this instance, not merely the driver's advertised version.
+        const uint32_t effectiveDeviceApiVersion =
+            std::min(requestedApiVersion, candidateProperties.apiVersion);
         const bool hasCore11MemoryDependencies =
-            candidateProperties.apiVersion >= VK_API_VERSION_1_1;
+            effectiveDeviceApiVersion >= VK_API_VERSION_1_1;
 
         uint32_t extensionCount = 0;
         if (vkEnumerateDeviceExtensionProperties(candidate, nullptr, &extensionCount, nullptr) != VK_SUCCESS)
