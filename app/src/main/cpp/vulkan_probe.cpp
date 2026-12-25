@@ -865,7 +865,14 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
 
     VkPhysicalDevice physical = VK_NULL_HANDLE;
     uint32_t queueFamily = UINT32_MAX;
+    uint32_t physicalApiVersion = VK_API_VERSION_1_0;
+    std::vector<const char*> requiredDeviceExtensions;
     for (VkPhysicalDevice candidate : physicalDevices) {
+        VkPhysicalDeviceProperties candidateProperties{};
+        vkGetPhysicalDeviceProperties(candidate, &candidateProperties);
+        const bool hasCore11MemoryDependencies =
+            candidateProperties.apiVersion >= VK_API_VERSION_1_1;
+
         uint32_t extensionCount = 0;
         if (vkEnumerateDeviceExtensionProperties(candidate, nullptr, &extensionCount, nullptr) != VK_SUCCESS)
             continue;
@@ -873,12 +880,38 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
         if (extensionCount && vkEnumerateDeviceExtensionProperties(
                 candidate, nullptr, &extensionCount, extensions.data()) != VK_SUCCESS)
             continue;
-        const bool ahbExtension = std::any_of(extensions.begin(), extensions.end(),
-            [](const VkExtensionProperties& extension) {
-                return std::strcmp(extension.extensionName,
-                    VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME) == 0;
-            });
-        if (!ahbExtension) continue;
+        const auto hasExtension = [&extensions](const char* name) {
+            return std::any_of(extensions.begin(), extensions.end(),
+                [name](const VkExtensionProperties& extension) {
+                    return std::strcmp(extension.extensionName, name) == 0;
+                });
+        };
+        if (!hasExtension(VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME))
+            continue;
+
+        // VK_ANDROID_external_memory_android_hardware_buffer depends on the
+        // Vulkan 1.1 core promotions plus VK_EXT_queue_family_foreign, or on
+        // the corresponding KHR extensions when the physical device is 1.0.
+        std::vector<const char*> candidateDependencies;
+        if (!hasCore11MemoryDependencies) {
+            const char* api10Dependencies[] = {
+                "VK_KHR_sampler_ycbcr_conversion",
+                "VK_KHR_external_memory",
+                "VK_KHR_dedicated_allocation"
+            };
+            bool dependenciesAvailable = true;
+            for (const char* dependency : api10Dependencies) {
+                if (!hasExtension(dependency)) {
+                    dependenciesAvailable = false;
+                    break;
+                }
+                candidateDependencies.push_back(dependency);
+            }
+            if (!dependenciesAvailable) continue;
+        }
+        if (!hasExtension("VK_EXT_queue_family_foreign")) continue;
+        candidateDependencies.push_back("VK_EXT_queue_family_foreign");
+
         uint32_t familyCount = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(candidate, &familyCount, nullptr);
         std::vector<VkQueueFamilyProperties> families(familyCount);
@@ -887,13 +920,15 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
             if (families[i].queueCount > 0) {
                 physical = candidate;
                 queueFamily = i;
+                physicalApiVersion = candidateProperties.apiVersion;
+                requiredDeviceExtensions = std::move(candidateDependencies);
                 break;
             }
         }
         if (physical != VK_NULL_HANDLE) break;
     }
     if (physical == VK_NULL_HANDLE)
-        return finish("status=unsupported;stage=ahb_extension_or_queue_missing");
+        return finish("status=unsupported;stage=ahb_extension_dependencies_or_queue_missing");
 
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queueInfo{};
@@ -901,15 +936,17 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     queueInfo.queueFamilyIndex = queueFamily;
     queueInfo.queueCount = 1;
     queueInfo.pQueuePriorities = &priority;
-    const char* enabledExtensions[] = {
+    std::vector<const char*> enabledExtensions = {
         VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME
     };
+    enabledExtensions.insert(enabledExtensions.end(),
+        requiredDeviceExtensions.begin(), requiredDeviceExtensions.end());
     VkDeviceCreateInfo deviceInfo{};
     deviceInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     deviceInfo.queueCreateInfoCount = 1;
     deviceInfo.pQueueCreateInfos = &queueInfo;
-    deviceInfo.enabledExtensionCount = 1;
-    deviceInfo.ppEnabledExtensionNames = enabledExtensions;
+    deviceInfo.enabledExtensionCount = static_cast<uint32_t>(enabledExtensions.size());
+    deviceInfo.ppEnabledExtensionNames = enabledExtensions.data();
     result = vkCreateDevice(physical, &deviceInfo, nullptr, &device);
     if (result != VK_SUCCESS)
         return finish("status=unsupported;stage=device_create;vkResult=" + std::to_string(result));
@@ -1052,7 +1089,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     if (result != VK_SUCCESS)
         return finish("status=unsupported;stage=image_memory_bind;vkResult=" + std::to_string(result));
 
-    return finish("status=ok;ahbImport=success;imageCreate=success;memoryBind=success;vkFormat=" +
+    return finish("status=ok;ahbImport=success;imageCreate=success;memoryBind=success;deviceApi=" +\n        version(physicalApiVersion) + ";enabledDependencyCount=" + std::to_string(requiredDeviceExtensions.size()) + ";vkFormat=" +
         std::to_string(static_cast<int>(ahbFormatProperties.format)) + ";formatFeatures=" +
         std::to_string(ahbFormatProperties.formatFeatures) + ";allocationSize=" +
         std::to_string(ahbProperties.allocationSize) + ";memoryTypeBits=" +
