@@ -1089,7 +1089,8 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     if (result != VK_SUCCESS)
         return finish("status=unsupported;stage=image_memory_bind;vkResult=" + std::to_string(result));
 
-    return finish("status=ok;ahbImport=success;imageCreate=success;memoryBind=success;deviceApi=" +\n        version(physicalApiVersion) + ";enabledDependencyCount=" + std::to_string(requiredDeviceExtensions.size()) + ";vkFormat=" +
+    return finish("status=ok;ahbImport=success;imageCreate=success;memoryBind=success;deviceApi=" +
+        version(physicalApiVersion) + ";enabledDependencyCount=" + std::to_string(requiredDeviceExtensions.size()) + ";vkFormat=" +
         std::to_string(static_cast<int>(ahbFormatProperties.format)) + ";formatFeatures=" +
         std::to_string(ahbFormatProperties.formatFeatures) + ";allocationSize=" +
         std::to_string(ahbProperties.allocationSize) + ";memoryTypeBits=" +
