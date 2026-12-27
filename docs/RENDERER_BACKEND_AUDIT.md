@@ -1,5 +1,54 @@
 # Renderer Backend Audit and Decision
 
+# Current implementation and verification snapshot (2026-12-27)
+
+Repository HEAD at audit: `ab78c1426bda1c1b8a1592d14282870d79d300b3`.
+
+## Current native AHardwareBuffer probe
+
+The older 2026-12-05 implementation snapshot below is historical and is superseded by the later native probe work. Current `app/src/main/cpp/vulkan_probe.cpp` contains an AHardwareBuffer import probe which:
+
+- Selects a physical device with the AHB external-memory extension and validates its effective Vulkan API version and required extension/core dependencies before device creation.
+- Queries external image-format properties and the `VkAndroidHardwareBufferUsageANDROID` recommendation for the exact RGBA8, optimal-tiling, sampled-image/color-attachment tuple.
+- Allocates an Android HardwareBuffer with the returned usage mask, then queries AHB allocation size, memory type bits and format properties.
+- Validates the Vulkan format, sampled-image/color-attachment feature bits, external handle compatibility, extent and memory-type intersection.
+- Creates an external-memory image, imports the AHardwareBuffer through `VkImportAndroidHardwareBufferInfoANDROID`, uses a dedicated image allocation, and binds the imported memory.
+
+The probe's success result means **AHardwareBuffer allocation + Vulkan external image creation + imported-memory allocation + image binding succeeded**. It does not mean the imported image has been transitioned, sampled, composited, synchronized with another process, or presented. The probe allocates its own test buffer; it is not yet importing a Wine/DRI3 guest pixmap.
+
+## Current Android Surface proof boundary
+
+The native Surface path creates an Android Vulkan surface and swapchain and submits a one-shot diagnostic clear/present. It is not a persistent frame loop. `GameSurfaceHost` remains a SurfaceView lifecycle/probe wrapper, and `WineSessionSupervisor` still launches x86_64 Wine via Box64 as a separate process. There is no connected Wine window/display-server path.
+
+## Current controller source inventory
+
+The repository already contains meaningful controller scaffolding; the following should not be described as wholly unimplemented:
+
+- `PhysicalGamepadManager` registers an `InputManager.InputDeviceListener`, discovers game-controller devices, handles device add/change/remove, and routes KeyEvent/MotionEvent samples through per-device translators.
+- `PhysicalGamepadNormalizer` provides radial stick deadzone, axis-range normalization, trigger normalization and hat-to-D-pad conversion.
+- `ControllerInputCoordinator` combines touch and physical state, routes multiple physical devices to XInput player slots, and neutralizes players on reset/disconnect.
+- `ControllerProfileRepository` defines profile validation, presets, JSON import/export and per-game persistence.
+- `XInputRuntimeAdapter` is the supported runtime seam for the existing XInput transport.
+
+These components are source-level scaffolding, not proof that the Wine/Box64/Unity process consumes their XInput state or that a controller overlay is composited over game frames. Phase 2 remains gated on the real display path. Remaining controller work should focus on verified lifecycle/event coverage, safe persistence/import tests, device reconnect/reset behavior, and explicit runtime capability reporting rather than duplicating existing classes.
+
+## CI verification at this audit
+
+Android CI run [#1080](https://github.com/dnctf/Moving-Out-2-Android/actions/runs/51950731102) completed successfully on 2026-12-26 for SHA `ab78c1426bda1c1b8a1592d14282870d79d300b3`. It produced artifact `moving-out-2-android-alpha` (ID `17913526526`, 17,639,903 bytes; archive digest `sha256:90be34edc21c6013f295af60cbb2427b21109a605eb5649cc9908b6a16ea0e36`; expires 2027-01-09). This is an Android CI APK artifact, not a physical-device renderer test.
+
+The latest observed Actions history contains no Runtime Bundle run for SHA `ab78c142`; the latest successful Runtime Bundle run in the inspected history is #343 on SHA `8000fc89`. Do not attribute that older runtime artifact to the current HEAD.
+
+## Next acceptance gates
+
+1. Exercise the imported AHB image with a GPU command (layout transition and a clear/sample pass), then verify completion with a fence; keep the result distinct from mere memory binding.
+2. Build a persistent Surface presenter with safe resize/detach/recreate and synchronization.
+3. Prove a basic embedded X11 client before attempting DRI3.
+4. Implement DRI3 1.2 + Present and ancillary-FD buffer transport; advertise modifiers only after the matching import/render probe passes.
+5. Verify Wine X11, DXVK D3D11, and the game's first Unity frame separately.
+6. Only after these gates, attach the real controller overlay. Continue Phases 3–5 by extending and testing the existing input stack.
+
+---
+
 Status: 2026-12-04  
 Repository baseline: `main` at `a2f0d6321cc68ce411206d61fbf975b1ff94303b`  
 Target: Snapdragon 855 / Adreno 640, Snapdragon 865 / Adreno 650, Snapdragon 888 / Adreno 660; Android 10+.
@@ -82,7 +131,7 @@ Turnip has community builds targeting Adreno 6xx, including A650/A660-specific f
 
 No FPS, power, thermal, or gameplay compatibility numbers are asserted. These require physical devices and repeatable test conditions.
 
-## Implementation snapshot (2026-12-05)
+## Historical implementation snapshot (2026-12-05; superseded by current snapshot above)
 
 - The native AHardwareBuffer transport smoke test allocates a CPU-readable/writable RGBA buffer, transfers its handle over an AF_UNIX `SOCK_SEQPACKET` socket using `AHardwareBuffer_sendHandleToUnixSocket`/`AHardwareBuffer_recvHandleFromUnixSocket`, verifies dimensions/format, then performs CPU lock/write/unlock. This verifies handle transport and CPU access only.
 - The current `vulkan_probe.cpp` does **not** enumerate or enable `VK_ANDROID_external_memory_android_hardware_buffer`, resolve `vkGetAndroidHardwareBufferPropertiesANDROID`, query AHB external-memory properties, create an imported Vulkan image, allocate/bind imported memory, or present an imported guest buffer.
