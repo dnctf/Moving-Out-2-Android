@@ -789,6 +789,131 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferTranspor
 
 
 
+
+static bool executeAhbColorClear(
+    VkDevice device, VkQueue queue, uint32_t queueFamily, VkImage image,
+    VkFormat format, uint32_t width, uint32_t height) {
+    VkImageView view = VK_NULL_HANDLE;
+    VkRenderPass renderPass = VK_NULL_HANDLE;
+    VkFramebuffer framebuffer = VK_NULL_HANDLE;
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer command = VK_NULL_HANDLE;
+    VkFence fence = VK_NULL_HANDLE;
+    bool success = false;
+
+    VkImageViewCreateInfo viewInfo{};
+    viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    viewInfo.image = image;
+    viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    viewInfo.format = format;
+    viewInfo.components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
+                           VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY};
+    viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    viewInfo.subresourceRange.levelCount = 1;
+    viewInfo.subresourceRange.layerCount = 1;
+    if (vkCreateImageView(device, &viewInfo, nullptr, &view) != VK_SUCCESS) goto cleanup;
+
+    {
+        VkAttachmentDescription attachment{};
+        attachment.format = format;
+        attachment.samples = VK_SAMPLE_COUNT_1_BIT;
+        attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        attachment.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        VkAttachmentReference color{};
+        color.attachment = 0;
+        color.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        VkSubpassDescription subpass{};
+        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+        subpass.colorAttachmentCount = 1;
+        subpass.pColorAttachments = &color;
+        VkSubpassDependency dependency{};
+        dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+        dependency.dstSubpass = 0;
+        dependency.srcStageMask = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+        dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+        dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        VkRenderPassCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+        info.attachmentCount = 1;
+        info.pAttachments = &attachment;
+        info.subpassCount = 1;
+        info.pSubpasses = &subpass;
+        info.dependencyCount = 1;
+        info.pDependencies = &dependency;
+        if (vkCreateRenderPass(device, &info, nullptr, &renderPass) != VK_SUCCESS) goto cleanup;
+    }
+    {
+        VkFramebufferCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
+        info.renderPass = renderPass;
+        info.attachmentCount = 1;
+        info.pAttachments = &view;
+        info.width = width;
+        info.height = height;
+        info.layers = 1;
+        if (vkCreateFramebuffer(device, &info, nullptr, &framebuffer) != VK_SUCCESS) goto cleanup;
+    }
+    {
+        VkCommandPoolCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        info.queueFamilyIndex = queueFamily;
+        if (vkCreateCommandPool(device, &info, nullptr, &pool) != VK_SUCCESS) goto cleanup;
+    }
+    {
+        VkCommandBufferAllocateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        info.commandPool = pool;
+        info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        info.commandBufferCount = 1;
+        if (vkAllocateCommandBuffers(device, &info, &command) != VK_SUCCESS) goto cleanup;
+    }
+    {
+        VkCommandBufferBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (vkBeginCommandBuffer(command, &begin) != VK_SUCCESS) goto cleanup;
+        VkClearValue clear{};
+        clear.color.float32[0] = 0.04f;
+        clear.color.float32[1] = 0.72f;
+        clear.color.float32[2] = 0.24f;
+        clear.color.float32[3] = 1.0f;
+        VkRenderPassBeginInfo render{};
+        render.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+        render.renderPass = renderPass;
+        render.framebuffer = framebuffer;
+        render.renderArea.extent = {width, height};
+        render.clearValueCount = 1;
+        render.pClearValues = &clear;
+        vkCmdBeginRenderPass(command, &render, VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdEndRenderPass(command);
+        if (vkEndCommandBuffer(command) != VK_SUCCESS) goto cleanup;
+    }
+    {
+        VkFenceCreateInfo info{};
+        info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        if (vkCreateFence(device, &info, nullptr, &fence) != VK_SUCCESS) goto cleanup;
+        VkSubmitInfo submit{};
+        submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &command;
+        if (vkQueueSubmit(queue, 1, &submit, fence) != VK_SUCCESS) goto cleanup;
+        success = vkWaitForFences(device, 1, &fence, VK_TRUE, 5000000000ULL) == VK_SUCCESS;
+    }
+
+cleanup:
+    if (fence != VK_NULL_HANDLE) vkDestroyFence(device, fence, nullptr);
+    if (pool != VK_NULL_HANDLE) vkDestroyCommandPool(device, pool, nullptr);
+    if (framebuffer != VK_NULL_HANDLE) vkDestroyFramebuffer(device, framebuffer, nullptr);
+    if (renderPass != VK_NULL_HANDLE) vkDestroyRenderPass(device, renderPass, nullptr);
+    if (view != VK_NULL_HANDLE) vkDestroyImageView(device, view, nullptr);
+    return success;
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanImportNative(JNIEnv* env, jobject) {
     VkInstance instance = VK_NULL_HANDLE;
@@ -921,7 +1046,8 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
         std::vector<VkQueueFamilyProperties> families(familyCount);
         if (familyCount) vkGetPhysicalDeviceQueueFamilyProperties(candidate, &familyCount, families.data());
         for (uint32_t i = 0; i < familyCount; ++i) {
-            if (families[i].queueCount > 0) {
+            if (families[i].queueCount > 0 &&
+                (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0) {
                 physical = candidate;
                 queueFamily = i;
                 physicalApiVersion = candidateProperties.apiVersion;
@@ -1093,7 +1219,15 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeHardwareBufferVulkanIm
     if (result != VK_SUCCESS)
         return finish("status=unsupported;stage=image_memory_bind;vkResult=" + std::to_string(result));
 
-    return finish("status=ok;ahbImport=success;imageCreate=success;memoryBind=success;deviceApi=" +
+    VkQueue queue = VK_NULL_HANDLE;
+    vkGetDeviceQueue(device, queueFamily, 0, &queue);
+    if (queue == VK_NULL_HANDLE)
+        return finish("status=unsupported;stage=graphics_queue_unavailable");
+    if (!executeAhbColorClear(device, queue, queueFamily, image,
+            VK_FORMAT_R8G8B8A8_UNORM, description.width, description.height))
+        return finish("status=unsupported;stage=ahb_gpu_clear_or_fence_failed");
+
+    return finish("status=ok;ahbImport=success;imageCreate=success;memoryBind=success;gpuClear=success;layout=shader_read_only_optimal;fence=signaled;deviceApi=" +
         version(physicalApiVersion) + ";enabledDependencyCount=" + std::to_string(requiredDeviceExtensions.size()) + ";vkFormat=" +
         std::to_string(static_cast<int>(ahbFormatProperties.format)) + ";formatFeatures=" +
         std::to_string(ahbFormatProperties.formatFeatures) + ";allocationSize=" +
