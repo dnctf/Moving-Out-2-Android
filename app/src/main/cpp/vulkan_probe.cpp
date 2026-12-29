@@ -909,6 +909,12 @@ static bool executeAhbColorClear(
         submit.pCommandBuffers = &command;
         if (vkQueueSubmit(queue, 1, &submit, fence) != VK_SUCCESS) goto cleanup;
         success = vkWaitForFences(device, 1, &fence, VK_TRUE, 5000000000ULL) == VK_SUCCESS;
+        // A timeout does not cancel submitted work. Keep the command pool,
+        // framebuffer and image view alive until the queue has stopped using
+        // the command buffer and its attachments.
+        if (!success) {
+            (void)vkQueueWaitIdle(queue);
+        }
     }
 
 cleanup:
