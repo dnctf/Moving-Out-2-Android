@@ -166,10 +166,8 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         }
         const bool maintenance5Core =
             deviceProps.apiVersion >= VK_MAKE_API_VERSION(0, 1, 4, 0);
-        const bool maintenance5Available =
-            maintenance5Core ||
-            (features2Queryable && hasMaintenance5Extension && maintenance5.maintenance5);
-        if (maintenance5Available) {
+        const bool maintenance5Queryable = maintenance5Core || hasMaintenance5Extension;
+        if (maintenance5Queryable) {
             *featureChainTail = &maintenance5;
             featureChainTail = &maintenance5.pNext;
         }
@@ -179,6 +177,9 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         if (features2Queryable) {
             vkGetPhysicalDeviceFeatures2(devices[i], &features2);
         }
+        const bool maintenance5Available =
+            maintenance5Core ||
+            (features2Queryable && hasMaintenance5Extension && maintenance5.maintenance5);
 
         const bool robustness2Features =
             features2Queryable && hasRobustness2Extension &&
