@@ -164,8 +164,11 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             *featureChainTail = &vulkan12;
             featureChainTail = &vulkan12.pNext;
         }
+        const bool maintenance5Core =
+            deviceProps.apiVersion >= VK_MAKE_API_VERSION(0, 1, 4, 0);
         const bool maintenance5Available =
-            deviceProps.apiVersion >= VK_API_VERSION_1_4 || hasMaintenance5Extension;
+            maintenance5Core ||
+            (features2Queryable && hasMaintenance5Extension && maintenance5.maintenance5);
         if (maintenance5Available) {
             *featureChainTail = &maintenance5;
             featureChainTail = &maintenance5.pNext;
@@ -207,6 +210,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             << ";device" << i << "DedicatedAllocationAvailable=" << (dedicatedAllocationAvailable ? 1 : 0)
             << ";device" << i << "Maintenance5Extension=" << (hasMaintenance5Extension ? 1 : 0)
             << ";device" << i << "Maintenance5Available=" << (maintenance5Available ? 1 : 0)
+            << ";device" << i << "Maintenance5Feature=" << (features2Queryable && maintenance5.maintenance5 ? 1 : 0)
             << ";device" << i << "Robustness2Extension=" << (hasRobustness2Extension ? 1 : 0)
             << ";device" << i << "NullDescriptor=" << (features2Queryable && robustness2.nullDescriptor ? 1 : 0)
             << ";device" << i << "RobustBufferAccess2=" << (features2Queryable && robustness2.robustBufferAccess2 ? 1 : 0)
