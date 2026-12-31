@@ -35,15 +35,18 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
     app.applicationVersion = 1;
     app.pEngineName = "Diagnostics";
     app.engineVersion = 1;
-    app.apiVersion = VK_API_VERSION_1_0;
+    if (versionResult != VK_SUCCESS) loaderVersion = VK_API_VERSION_1_0;
+    const uint32_t instanceApiVersion =
+        loaderVersion >= VK_API_VERSION_1_1 ? VK_API_VERSION_1_1 : VK_API_VERSION_1_0;
+    app.apiVersion = instanceApiVersion;
     VkInstanceCreateInfo create{};
     create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     create.pApplicationInfo = &app;
     VkInstance instance = VK_NULL_HANDLE;
     VkResult created = vkCreateInstance(&create, nullptr, &instance);
     std::ostringstream out;
-    if (versionResult != VK_SUCCESS) loaderVersion = VK_API_VERSION_1_0;
-    out << "loaderApi=" << version(loaderVersion) << ";";
+    out << "loaderApi=" << version(loaderVersion)
+        << ";instanceApi=" << version(instanceApiVersion) << ";";
     if (created != VK_SUCCESS || instance == VK_NULL_HANDLE) {
         out << "status=instance_create_failed;vkResult=" << static_cast<int>(created);
         return env->NewStringUTF(out.str().c_str());
@@ -112,31 +115,114 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
                 continue;
             }
         }
-        bool hasAhbImport = false;
-        bool hasExternalMemoryExtension = false;
-        bool hasDedicatedAllocationExtension = false;
-        for (const auto& extension : deviceExts) {
-            const char* name = extension.extensionName;
-            if (std::strcmp(name, "VK_ANDROID_external_memory_android_hardware_buffer") == 0)
-                hasAhbImport = true;
-            else if (std::strcmp(name, "VK_KHR_external_memory") == 0)
-                hasExternalMemoryExtension = true;
-            else if (std::strcmp(name, "VK_KHR_dedicated_allocation") == 0)
-                hasDedicatedAllocationExtension = true;
-        }
+        const auto hasExtension = [&deviceExts](const char* requested) {
+            return std::any_of(deviceExts.begin(), deviceExts.end(),
+                [requested](const VkExtensionProperties& extension) {
+                    return std::strcmp(extension.extensionName, requested) == 0;
+                });
+        };
+        const bool hasAhbImport =
+            hasExtension("VK_ANDROID_external_memory_android_hardware_buffer");
+        const bool hasExternalMemoryExtension = hasExtension("VK_KHR_external_memory");
+        const bool hasDedicatedAllocationExtension = hasExtension("VK_KHR_dedicated_allocation");
+        const bool hasMaintenance5Extension = hasExtension("VK_KHR_maintenance5");
+        const bool hasRobustness2Extension = hasExtension("VK_EXT_robustness2");
+        const bool hasTransformFeedbackExtension = hasExtension("VK_EXT_transform_feedback");
+        const bool hasDescriptorIndexingExtension = hasExtension("VK_EXT_descriptor_indexing");
+
         // These KHR extensions are promoted to Vulkan 1.1 core. Report the
         // advertised names separately from the effective core-or-extension support.
         const bool externalMemoryAvailable =
             deviceProps.apiVersion >= VK_API_VERSION_1_1 || hasExternalMemoryExtension;
         const bool dedicatedAllocationAvailable =
             deviceProps.apiVersion >= VK_API_VERSION_1_1 || hasDedicatedAllocationExtension;
+
+        // DXVK 2.7 capability discovery. Feature structs are chained only when
+        // their extension/core version is available on this physical device.
+        VkPhysicalDeviceFeatures2 features2{};
+        features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        VkPhysicalDeviceRobustness2FeaturesEXT robustness2{};
+        robustness2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
+        VkPhysicalDeviceTransformFeedbackFeaturesEXT transformFeedback{};
+        transformFeedback.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT;
+        VkPhysicalDeviceVulkan12Features vulkan12{};
+        vulkan12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        VkPhysicalDeviceMaintenance5FeaturesKHR maintenance5{};
+        maintenance5.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR;
+
+        void* featureChain = nullptr;
+        void** featureChainTail = &featureChain;
+        if (hasRobustness2Extension) {
+            *featureChainTail = &robustness2;
+            featureChainTail = &robustness2.pNext;
+        }
+        if (hasTransformFeedbackExtension) {
+            *featureChainTail = &transformFeedback;
+            featureChainTail = &transformFeedback.pNext;
+        }
+        if (deviceProps.apiVersion >= VK_API_VERSION_1_2) {
+            *featureChainTail = &vulkan12;
+            featureChainTail = &vulkan12.pNext;
+        }
+        const bool maintenance5Available =
+            deviceProps.apiVersion >= VK_API_VERSION_1_4 || hasMaintenance5Extension;
+        if (maintenance5Available) {
+            *featureChainTail = &maintenance5;
+            featureChainTail = &maintenance5.pNext;
+        }
+        features2.pNext = featureChain;
+
+        const bool features2Queryable = instanceApiVersion >= VK_API_VERSION_1_1;
+        if (features2Queryable) {
+            vkGetPhysicalDeviceFeatures2(devices[i], &features2);
+        }
+
+        const bool robustness2Features =
+            features2Queryable && hasRobustness2Extension &&
+            robustness2.nullDescriptor && robustness2.robustBufferAccess2;
+        const bool transformFeedbackFeatures =
+            features2Queryable && hasTransformFeedbackExtension &&
+            transformFeedback.transformFeedback && transformFeedback.geometryStreams;
+        const bool descriptorIndexingFeatures =
+            features2Queryable && deviceProps.apiVersion >= VK_API_VERSION_1_2 &&
+            vulkan12.descriptorIndexing &&
+            vulkan12.descriptorBindingSampledImageUpdateAfterBind &&
+            vulkan12.descriptorBindingUpdateUnusedWhilePending &&
+            vulkan12.descriptorBindingPartiallyBound &&
+            vulkan12.runtimeDescriptorArray;
+        const bool pushConstantsSufficient = deviceProps.limits.maxPushConstantsSize >= 256;
+        const bool dxvk271Eligible =
+            deviceProps.apiVersion >= VK_API_VERSION_1_3 &&
+            maintenance5Available && robustness2Features &&
+            transformFeedbackFeatures && descriptorIndexingFeatures &&
+            pushConstantsSufficient;
+        const bool dxvk1103Candidate = deviceProps.apiVersion >= VK_API_VERSION_1_1;
+
         out << ";device" << i << "Name=" << clean(deviceProps.deviceName)
             << ";device" << i << "Api=" << version(deviceProps.apiVersion)
             << ";device" << i << "AhbImportExtension=" << (hasAhbImport ? 1 : 0)
             << ";device" << i << "ExternalMemoryExtension=" << (hasExternalMemoryExtension ? 1 : 0)
             << ";device" << i << "DedicatedAllocationExtension=" << (hasDedicatedAllocationExtension ? 1 : 0)
             << ";device" << i << "ExternalMemoryAvailable=" << (externalMemoryAvailable ? 1 : 0)
-            << ";device" << i << "DedicatedAllocationAvailable=" << (dedicatedAllocationAvailable ? 1 : 0);
+            << ";device" << i << "DedicatedAllocationAvailable=" << (dedicatedAllocationAvailable ? 1 : 0)
+            << ";device" << i << "Maintenance5Extension=" << (hasMaintenance5Extension ? 1 : 0)
+            << ";device" << i << "Maintenance5Available=" << (maintenance5Available ? 1 : 0)
+            << ";device" << i << "Robustness2Extension=" << (hasRobustness2Extension ? 1 : 0)
+            << ";device" << i << "NullDescriptor=" << (features2Queryable && robustness2.nullDescriptor ? 1 : 0)
+            << ";device" << i << "RobustBufferAccess2=" << (features2Queryable && robustness2.robustBufferAccess2 ? 1 : 0)
+            << ";device" << i << "TransformFeedbackExtension=" << (hasTransformFeedbackExtension ? 1 : 0)
+            << ";device" << i << "TransformFeedback=" << (features2Queryable && transformFeedback.transformFeedback ? 1 : 0)
+            << ";device" << i << "GeometryStreams=" << (features2Queryable && transformFeedback.geometryStreams ? 1 : 0)
+            << ";device" << i << "DescriptorIndexingExtension=" << (hasDescriptorIndexingExtension ? 1 : 0)
+            << ";device" << i << "DescriptorIndexing=" << (features2Queryable && vulkan12.descriptorIndexing ? 1 : 0)
+            << ";device" << i << "SampledImageUpdateAfterBind=" << (features2Queryable && vulkan12.descriptorBindingSampledImageUpdateAfterBind ? 1 : 0)
+            << ";device" << i << "UpdateUnusedWhilePending=" << (features2Queryable && vulkan12.descriptorBindingUpdateUnusedWhilePending ? 1 : 0)
+            << ";device" << i << "DescriptorBindingPartiallyBound=" << (features2Queryable && vulkan12.descriptorBindingPartiallyBound ? 1 : 0)
+            << ";device" << i << "RuntimeDescriptorArray=" << (features2Queryable && vulkan12.runtimeDescriptorArray ? 1 : 0)
+            << ";device" << i << "MaxPushConstantsSize=" << deviceProps.limits.maxPushConstantsSize
+            << ";device" << i << "Features2Status=" << (features2Queryable ? "queried" : "unavailable_instance_api_1_0")
+            << ";device" << i << "Dxvk271Profile=" << (features2Queryable ? (dxvk271Eligible ? "eligible" : "unsupported") : "not_verified")
+            << ";device" << i << "Dxvk1103VulkanCandidate=" << (dxvk1103Candidate ? 1 : 0);
     }
     vkDestroyInstance(instance, nullptr);
     return env->NewStringUTF(out.str().c_str());
