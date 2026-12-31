@@ -156,6 +156,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
 
         void* featureChain = nullptr;
         void** featureChainTail = &featureChain;
+        const bool features2Queryable = instanceApiVersion >= VK_API_VERSION_1_1;
         const bool vulkan11Queryable =
             instanceApiVersion >= VK_API_VERSION_1_1 &&
             deviceProps.apiVersion >= VK_API_VERSION_1_1;
@@ -193,7 +194,6 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         }
         features2.pNext = featureChain;
 
-        const bool features2Queryable = instanceApiVersion >= VK_API_VERSION_1_1;
         if (features2Queryable) {
             vkGetPhysicalDeviceFeatures2(devices[i], &features2);
         }
