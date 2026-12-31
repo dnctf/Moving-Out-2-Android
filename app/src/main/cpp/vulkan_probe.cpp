@@ -178,8 +178,26 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             vkGetPhysicalDeviceFeatures2(devices[i], &features2);
         }
         const bool maintenance5Available =
-            maintenance5Core ||
-            (features2Queryable && hasMaintenance5Extension && maintenance5.maintenance5);
+            features2Queryable && maintenance5.maintenance5 &&
+            (maintenance5Core || hasMaintenance5Extension);
+
+        const VkPhysicalDeviceFeatures& coreFeatures = features2.features;
+        const bool dxvkD3d11CoreBaseline =
+            coreFeatures.depthBiasClamp &&
+            coreFeatures.depthClamp &&
+            coreFeatures.dualSrcBlend &&
+            coreFeatures.fillModeNonSolid &&
+            coreFeatures.fullDrawIndexUint32 &&
+            coreFeatures.geometryShader &&
+            coreFeatures.imageCubeArray &&
+            coreFeatures.independentBlend &&
+            coreFeatures.multiViewport &&
+            coreFeatures.occlusionQueryPrecise &&
+            coreFeatures.sampleRateShading &&
+            coreFeatures.shaderClipDistance &&
+            coreFeatures.shaderCullDistance &&
+            coreFeatures.shaderImageGatherExtended &&
+            coreFeatures.textureCompressionBC;
 
         const bool robustness2Features =
             features2Queryable && hasRobustness2Extension &&
@@ -199,7 +217,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             deviceProps.apiVersion >= VK_API_VERSION_1_3 &&
             maintenance5Available && robustness2Features &&
             transformFeedbackFeatures && descriptorIndexingFeatures &&
-            pushConstantsSufficient;
+            pushConstantsSufficient && dxvkD3d11CoreBaseline;
         const bool dxvk1103Candidate = deviceProps.apiVersion >= VK_API_VERSION_1_1;
 
         out << ";device" << i << "Name=" << clean(deviceProps.deviceName)
@@ -212,6 +230,9 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             << ";device" << i << "Maintenance5Extension=" << (hasMaintenance5Extension ? 1 : 0)
             << ";device" << i << "Maintenance5Available=" << (maintenance5Available ? 1 : 0)
             << ";device" << i << "Maintenance5Feature=" << (features2Queryable && maintenance5.maintenance5 ? 1 : 0)
+            << ";device" << i << "DxvkD3d11CoreBaseline=" << (features2Queryable && dxvkD3d11CoreBaseline ? 1 : 0)
+            << ";device" << i << "SamplerAnisotropy=" << (features2Queryable && coreFeatures.samplerAnisotropy ? 1 : 0)
+            << ";device" << i << "TextureCompressionBC=" << (features2Queryable && coreFeatures.textureCompressionBC ? 1 : 0)
             << ";device" << i << "Robustness2Extension=" << (hasRobustness2Extension ? 1 : 0)
             << ";device" << i << "NullDescriptor=" << (features2Queryable && robustness2.nullDescriptor ? 1 : 0)
             << ";device" << i << "RobustBufferAccess2=" << (features2Queryable && robustness2.robustBufferAccess2 ? 1 : 0)
