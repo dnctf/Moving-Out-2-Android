@@ -36,8 +36,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
     app.pEngineName = "Diagnostics";
     app.engineVersion = 1;
     if (versionResult != VK_SUCCESS) loaderVersion = VK_API_VERSION_1_0;
-    const uint32_t instanceApiVersion =
-        loaderVersion >= VK_API_VERSION_1_1 ? VK_API_VERSION_1_1 : VK_API_VERSION_1_0;
+    const uint32_t instanceApiVersion = std::min(loaderVersion, VK_API_VERSION_1_3);
     app.apiVersion = instanceApiVersion;
     VkInstanceCreateInfo create{};
     create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -157,15 +156,24 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
 
         void* featureChain = nullptr;
         void** featureChainTail = &featureChain;
-        if (deviceProps.apiVersion >= VK_API_VERSION_1_1) {
+        const bool vulkan11Queryable =
+            instanceApiVersion >= VK_API_VERSION_1_1 &&
+            deviceProps.apiVersion >= VK_API_VERSION_1_1;
+        const bool vulkan12Queryable =
+            instanceApiVersion >= VK_API_VERSION_1_2 &&
+            deviceProps.apiVersion >= VK_API_VERSION_1_2;
+        const bool vulkan13Queryable =
+            instanceApiVersion >= VK_API_VERSION_1_3 &&
+            deviceProps.apiVersion >= VK_API_VERSION_1_3;
+        if (vulkan11Queryable) {
             *featureChainTail = &vulkan11;
             featureChainTail = &vulkan11.pNext;
         }
-        if (deviceProps.apiVersion >= VK_API_VERSION_1_2) {
+        if (vulkan12Queryable) {
             *featureChainTail = &vulkan12;
             featureChainTail = &vulkan12.pNext;
         }
-        if (deviceProps.apiVersion >= VK_API_VERSION_1_3) {
+        if (vulkan13Queryable) {
             *featureChainTail = &vulkan13;
             featureChainTail = &vulkan13.pNext;
         }
@@ -177,9 +185,8 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             *featureChainTail = &transformFeedback;
             featureChainTail = &transformFeedback.pNext;
         }
-        const bool maintenance5Core =
-            deviceProps.apiVersion >= VK_MAKE_API_VERSION(0, 1, 4, 0);
-        const bool maintenance5Queryable = maintenance5Core || hasMaintenance5Extension;
+        const bool maintenance5Queryable =
+            features2Queryable && hasMaintenance5Extension;
         if (maintenance5Queryable) {
             *featureChainTail = &maintenance5;
             featureChainTail = &maintenance5.pNext;
@@ -201,15 +208,15 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         vulkan13Properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES;
         void* propertiesChain = nullptr;
         void** propertiesChainTail = &propertiesChain;
-        if (deviceProps.apiVersion >= VK_API_VERSION_1_1) {
+        if (vulkan11Queryable) {
             *propertiesChainTail = &vulkan11Properties;
             propertiesChainTail = &vulkan11Properties.pNext;
         }
-        if (deviceProps.apiVersion >= VK_API_VERSION_1_2) {
+        if (vulkan12Queryable) {
             *propertiesChainTail = &vulkan12Properties;
             propertiesChainTail = &vulkan12Properties.pNext;
         }
-        if (deviceProps.apiVersion >= VK_API_VERSION_1_3) {
+        if (vulkan13Queryable) {
             *propertiesChainTail = &vulkan13Properties;
             propertiesChainTail = &vulkan13Properties.pNext;
         }
@@ -219,17 +226,20 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         }
 
         const bool maintenance5Available =
-            features2Queryable && maintenance5.maintenance5 &&
-            (maintenance5Core || hasMaintenance5Extension);
+            maintenance5Queryable && maintenance5.maintenance5;
+        const bool dxvk271ProfileQueryable =
+            vulkan13Queryable &&
+            (deviceProps.apiVersion < VK_MAKE_API_VERSION(0, 1, 4, 0) ||
+             hasMaintenance5Extension);
         const VkPhysicalDeviceFeatures& coreFeatures = features2.features;
         const bool vulkan10Requirements = coreFeatures.robustBufferAccess;
         const bool vulkan11Requirements =
-            deviceProps.apiVersion >= VK_API_VERSION_1_1 &&
+            vulkan11Queryable &&
             vulkan11.multiview && vulkan11.shaderDrawParameters &&
             vulkan11Properties.maxMultiviewViewCount >= 6 &&
             vulkan11Properties.maxMultiviewInstanceIndex >= 134217727;
         const bool vulkan12Requirements =
-            deviceProps.apiVersion >= VK_API_VERSION_1_2 &&
+            vulkan12Queryable &&
             vulkan12.uniformBufferStandardLayout &&
             vulkan12.subgroupBroadcastDynamicId &&
             vulkan12.imagelessFramebuffer &&
@@ -239,7 +249,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             vulkan12.shaderSubgroupExtendedTypes &&
             vulkan12Properties.maxTimelineSemaphoreValueDifference >= 2147483647ULL;
         const bool vulkan13Requirements =
-            deviceProps.apiVersion >= VK_API_VERSION_1_3 &&
+            vulkan13Queryable &&
             vulkan12.vulkanMemoryModel &&
             vulkan12.vulkanMemoryModelDeviceScope &&
             vulkan12.bufferDeviceAddress &&
@@ -257,6 +267,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             vulkan13.dynamicRendering;
         const bool dxvkCommonFeatures =
             coreFeatures.shaderSampledImageArrayDynamicIndexing &&
+            vulkan12Queryable &&
             vulkan12.descriptorIndexing &&
             vulkan12.descriptorBindingSampledImageUpdateAfterBind &&
             vulkan12.descriptorBindingUpdateUnusedWhilePending &&
@@ -295,8 +306,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             vulkan13Properties.maxDescriptorSetUpdateAfterBindInlineUniformBlocks >= 4 &&
             vulkan13Properties.maxInlineUniformTotalSize >= 4;
         const bool dxvk271Eligible =
-            features2Queryable &&
-            deviceProps.apiVersion >= VK_API_VERSION_1_3 &&
+            dxvk271ProfileQueryable &&
             vulkan10Requirements && vulkan11Requirements &&
             vulkan12Requirements && vulkan13Requirements &&
             dxvkCommonFeatures && dxvkD3d11CoreBaseline &&
@@ -335,7 +345,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             << ";device" << i << "MaxBufferSize=" << vulkan13Properties.maxBufferSize
             << ";device" << i << "MaxInlineUniformBlockSize=" << vulkan13Properties.maxInlineUniformBlockSize
             << ";device" << i << "Features2Status=" << (features2Queryable ? "queried" : "unavailable_instance_api_1_0")
-            << ";device" << i << "Dxvk271Profile=" << (features2Queryable ? (dxvk271Eligible ? "eligible" : "unsupported") : "not_verified")
+            << ";device" << i << "Dxvk271Profile=" << (dxvk271ProfileQueryable ? (dxvk271Eligible ? "eligible" : "unsupported") : "not_verified")
             << ";device" << i << "Dxvk1103VulkanCandidate=" << (dxvk1103Candidate ? 1 : 0);
     }
     vkDestroyInstance(instance, nullptr);
