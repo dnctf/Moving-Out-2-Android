@@ -137,21 +137,38 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         const bool dedicatedAllocationAvailable =
             deviceProps.apiVersion >= VK_API_VERSION_1_1 || hasDedicatedAllocationExtension;
 
-        // DXVK 2.7 capability discovery. Feature structs are chained only when
-        // their extension/core version is available on this physical device.
+        // DXVK 2.7.1 profile discovery. This mirrors the pinned upstream
+        // VP_DXVK_requirements.json D3D11 FL10.1 baseline; it is not a runtime
+        // DXVK launch test and must not be treated as mobile-driver certification.
         VkPhysicalDeviceFeatures2 features2{};
         features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        VkPhysicalDeviceVulkan11Features vulkan11{};
+        vulkan11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES;
+        VkPhysicalDeviceVulkan12Features vulkan12{};
+        vulkan12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        VkPhysicalDeviceVulkan13Features vulkan13{};
+        vulkan13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
         VkPhysicalDeviceRobustness2FeaturesEXT robustness2{};
         robustness2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
         VkPhysicalDeviceTransformFeedbackFeaturesEXT transformFeedback{};
         transformFeedback.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT;
-        VkPhysicalDeviceVulkan12Features vulkan12{};
-        vulkan12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
         VkPhysicalDeviceMaintenance5FeaturesKHR maintenance5{};
         maintenance5.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR;
 
         void* featureChain = nullptr;
         void** featureChainTail = &featureChain;
+        if (deviceProps.apiVersion >= VK_API_VERSION_1_1) {
+            *featureChainTail = &vulkan11;
+            featureChainTail = &vulkan11.pNext;
+        }
+        if (deviceProps.apiVersion >= VK_API_VERSION_1_2) {
+            *featureChainTail = &vulkan12;
+            featureChainTail = &vulkan12.pNext;
+        }
+        if (deviceProps.apiVersion >= VK_API_VERSION_1_3) {
+            *featureChainTail = &vulkan13;
+            featureChainTail = &vulkan13.pNext;
+        }
         if (hasRobustness2Extension) {
             *featureChainTail = &robustness2;
             featureChainTail = &robustness2.pNext;
@@ -159,10 +176,6 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         if (hasTransformFeedbackExtension) {
             *featureChainTail = &transformFeedback;
             featureChainTail = &transformFeedback.pNext;
-        }
-        if (deviceProps.apiVersion >= VK_API_VERSION_1_2) {
-            *featureChainTail = &vulkan12;
-            featureChainTail = &vulkan12.pNext;
         }
         const bool maintenance5Core =
             deviceProps.apiVersion >= VK_MAKE_API_VERSION(0, 1, 4, 0);
@@ -177,11 +190,78 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         if (features2Queryable) {
             vkGetPhysicalDeviceFeatures2(devices[i], &features2);
         }
+
+        VkPhysicalDeviceProperties2 properties2{};
+        properties2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        VkPhysicalDeviceVulkan11Properties vulkan11Properties{};
+        vulkan11Properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES;
+        VkPhysicalDeviceVulkan12Properties vulkan12Properties{};
+        vulkan12Properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES;
+        VkPhysicalDeviceVulkan13Properties vulkan13Properties{};
+        vulkan13Properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES;
+        void* propertiesChain = nullptr;
+        void** propertiesChainTail = &propertiesChain;
+        if (deviceProps.apiVersion >= VK_API_VERSION_1_1) {
+            *propertiesChainTail = &vulkan11Properties;
+            propertiesChainTail = &vulkan11Properties.pNext;
+        }
+        if (deviceProps.apiVersion >= VK_API_VERSION_1_2) {
+            *propertiesChainTail = &vulkan12Properties;
+            propertiesChainTail = &vulkan12Properties.pNext;
+        }
+        if (deviceProps.apiVersion >= VK_API_VERSION_1_3) {
+            *propertiesChainTail = &vulkan13Properties;
+            propertiesChainTail = &vulkan13Properties.pNext;
+        }
+        properties2.pNext = propertiesChain;
+        if (features2Queryable) {
+            vkGetPhysicalDeviceProperties2(devices[i], &properties2);
+        }
+
         const bool maintenance5Available =
             features2Queryable && maintenance5.maintenance5 &&
             (maintenance5Core || hasMaintenance5Extension);
-
         const VkPhysicalDeviceFeatures& coreFeatures = features2.features;
+        const bool vulkan10Requirements = coreFeatures.robustBufferAccess;
+        const bool vulkan11Requirements =
+            deviceProps.apiVersion >= VK_API_VERSION_1_1 &&
+            vulkan11.multiview && vulkan11.shaderDrawParameters &&
+            vulkan11Properties.maxMultiviewViewCount >= 6 &&
+            vulkan11Properties.maxMultiviewInstanceIndex >= 134217727;
+        const bool vulkan12Requirements =
+            deviceProps.apiVersion >= VK_API_VERSION_1_2 &&
+            vulkan12.uniformBufferStandardLayout &&
+            vulkan12.subgroupBroadcastDynamicId &&
+            vulkan12.imagelessFramebuffer &&
+            vulkan12.separateDepthStencilLayouts &&
+            vulkan12.hostQueryReset &&
+            vulkan12.timelineSemaphore &&
+            vulkan12.shaderSubgroupExtendedTypes &&
+            vulkan12Properties.maxTimelineSemaphoreValueDifference >= 2147483647ULL;
+        const bool vulkan13Requirements =
+            deviceProps.apiVersion >= VK_API_VERSION_1_3 &&
+            vulkan12.vulkanMemoryModel &&
+            vulkan12.vulkanMemoryModelDeviceScope &&
+            vulkan12.bufferDeviceAddress &&
+            vulkan13.robustImageAccess &&
+            vulkan13.shaderTerminateInvocation &&
+            vulkan13.shaderZeroInitializeWorkgroupMemory &&
+            vulkan13.synchronization2 &&
+            vulkan13.shaderIntegerDotProduct &&
+            vulkan13.maintenance4 &&
+            vulkan13.pipelineCreationCacheControl &&
+            vulkan13.subgroupSizeControl &&
+            vulkan13.computeFullSubgroups &&
+            vulkan13.shaderDemoteToHelperInvocation &&
+            vulkan13.inlineUniformBlock &&
+            vulkan13.dynamicRendering;
+        const bool dxvkCommonFeatures =
+            coreFeatures.shaderSampledImageArrayDynamicIndexing &&
+            vulkan12.descriptorIndexing &&
+            vulkan12.descriptorBindingSampledImageUpdateAfterBind &&
+            vulkan12.descriptorBindingUpdateUnusedWhilePending &&
+            vulkan12.descriptorBindingPartiallyBound &&
+            vulkan12.runtimeDescriptorArray;
         const bool dxvkD3d11CoreBaseline =
             coreFeatures.depthBiasClamp &&
             coreFeatures.depthClamp &&
@@ -197,27 +277,32 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             coreFeatures.shaderClipDistance &&
             coreFeatures.shaderCullDistance &&
             coreFeatures.shaderImageGatherExtended &&
-            coreFeatures.textureCompressionBC;
-
+            coreFeatures.textureCompressionBC &&
+            vulkan12.samplerMirrorClampToEdge;
         const bool robustness2Features =
-            features2Queryable && hasRobustness2Extension &&
+            hasRobustness2Extension &&
             robustness2.nullDescriptor && robustness2.robustBufferAccess2;
         const bool transformFeedbackFeatures =
-            features2Queryable && hasTransformFeedbackExtension &&
+            hasTransformFeedbackExtension &&
             transformFeedback.transformFeedback && transformFeedback.geometryStreams;
-        const bool descriptorIndexingFeatures =
-            features2Queryable && deviceProps.apiVersion >= VK_API_VERSION_1_2 &&
-            vulkan12.descriptorIndexing &&
-            vulkan12.descriptorBindingSampledImageUpdateAfterBind &&
-            vulkan12.descriptorBindingUpdateUnusedWhilePending &&
-            vulkan12.descriptorBindingPartiallyBound &&
-            vulkan12.runtimeDescriptorArray;
         const bool pushConstantsSufficient = deviceProps.limits.maxPushConstantsSize >= 256;
+        const bool dxvk271Properties =
+            vulkan13Properties.maxBufferSize >= 1073741824ULL &&
+            vulkan13Properties.maxInlineUniformBlockSize >= 256 &&
+            vulkan13Properties.maxPerStageDescriptorInlineUniformBlocks >= 4 &&
+            vulkan13Properties.maxPerStageDescriptorUpdateAfterBindInlineUniformBlocks >= 4 &&
+            vulkan13Properties.maxDescriptorSetInlineUniformBlocks >= 4 &&
+            vulkan13Properties.maxDescriptorSetUpdateAfterBindInlineUniformBlocks >= 4 &&
+            vulkan13Properties.maxInlineUniformTotalSize >= 4;
         const bool dxvk271Eligible =
+            features2Queryable &&
             deviceProps.apiVersion >= VK_API_VERSION_1_3 &&
+            vulkan10Requirements && vulkan11Requirements &&
+            vulkan12Requirements && vulkan13Requirements &&
+            dxvkCommonFeatures && dxvkD3d11CoreBaseline &&
             maintenance5Available && robustness2Features &&
-            transformFeedbackFeatures && descriptorIndexingFeatures &&
-            pushConstantsSufficient && dxvkD3d11CoreBaseline;
+            transformFeedbackFeatures && pushConstantsSufficient &&
+            dxvk271Properties;
         const bool dxvk1103Candidate = deviceProps.apiVersion >= VK_API_VERSION_1_1;
 
         out << ";device" << i << "Name=" << clean(deviceProps.deviceName)
@@ -229,23 +314,26 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
             << ";device" << i << "DedicatedAllocationAvailable=" << (dedicatedAllocationAvailable ? 1 : 0)
             << ";device" << i << "Maintenance5Extension=" << (hasMaintenance5Extension ? 1 : 0)
             << ";device" << i << "Maintenance5Available=" << (maintenance5Available ? 1 : 0)
-            << ";device" << i << "Maintenance5Feature=" << (features2Queryable && maintenance5.maintenance5 ? 1 : 0)
-            << ";device" << i << "DxvkD3d11CoreBaseline=" << (features2Queryable && dxvkD3d11CoreBaseline ? 1 : 0)
-            << ";device" << i << "SamplerAnisotropy=" << (features2Queryable && coreFeatures.samplerAnisotropy ? 1 : 0)
-            << ";device" << i << "TextureCompressionBC=" << (features2Queryable && coreFeatures.textureCompressionBC ? 1 : 0)
             << ";device" << i << "Robustness2Extension=" << (hasRobustness2Extension ? 1 : 0)
             << ";device" << i << "NullDescriptor=" << (features2Queryable && robustness2.nullDescriptor ? 1 : 0)
             << ";device" << i << "RobustBufferAccess2=" << (features2Queryable && robustness2.robustBufferAccess2 ? 1 : 0)
             << ";device" << i << "TransformFeedbackExtension=" << (hasTransformFeedbackExtension ? 1 : 0)
             << ";device" << i << "TransformFeedback=" << (features2Queryable && transformFeedback.transformFeedback ? 1 : 0)
             << ";device" << i << "GeometryStreams=" << (features2Queryable && transformFeedback.geometryStreams ? 1 : 0)
-            << ";device" << i << "DescriptorIndexingExtension=" << (hasDescriptorIndexingExtension ? 1 : 0)
-            << ";device" << i << "DescriptorIndexing=" << (features2Queryable && vulkan12.descriptorIndexing ? 1 : 0)
-            << ";device" << i << "SampledImageUpdateAfterBind=" << (features2Queryable && vulkan12.descriptorBindingSampledImageUpdateAfterBind ? 1 : 0)
-            << ";device" << i << "UpdateUnusedWhilePending=" << (features2Queryable && vulkan12.descriptorBindingUpdateUnusedWhilePending ? 1 : 0)
-            << ";device" << i << "DescriptorBindingPartiallyBound=" << (features2Queryable && vulkan12.descriptorBindingPartiallyBound ? 1 : 0)
-            << ";device" << i << "RuntimeDescriptorArray=" << (features2Queryable && vulkan12.runtimeDescriptorArray ? 1 : 0)
+            << ";device" << i << "Maintenance5Feature=" << (features2Queryable && maintenance5.maintenance5 ? 1 : 0)
+            << ";device" << i << "Vulkan10Requirements=" << (features2Queryable && vulkan10Requirements ? 1 : 0)
+            << ";device" << i << "Vulkan11Requirements=" << (features2Queryable && vulkan11Requirements ? 1 : 0)
+            << ";device" << i << "Vulkan12Requirements=" << (features2Queryable && vulkan12Requirements ? 1 : 0)
+            << ";device" << i << "Vulkan13Requirements=" << (features2Queryable && vulkan13Requirements ? 1 : 0)
+            << ";device" << i << "DxvkCommonFeatures=" << (features2Queryable && dxvkCommonFeatures ? 1 : 0)
+            << ";device" << i << "DxvkD3d11CoreBaseline=" << (features2Queryable && dxvkD3d11CoreBaseline ? 1 : 0)
             << ";device" << i << "MaxPushConstantsSize=" << deviceProps.limits.maxPushConstantsSize
+            << ";device" << i << "Dxvk271Properties=" << (features2Queryable && dxvk271Properties ? 1 : 0)
+            << ";device" << i << "MaxMultiviewViewCount=" << vulkan11Properties.maxMultiviewViewCount
+            << ";device" << i << "MaxMultiviewInstanceIndex=" << vulkan11Properties.maxMultiviewInstanceIndex
+            << ";device" << i << "MaxTimelineSemaphoreValueDifference=" << vulkan12Properties.maxTimelineSemaphoreValueDifference
+            << ";device" << i << "MaxBufferSize=" << vulkan13Properties.maxBufferSize
+            << ";device" << i << "MaxInlineUniformBlockSize=" << vulkan13Properties.maxInlineUniformBlockSize
             << ";device" << i << "Features2Status=" << (features2Queryable ? "queried" : "unavailable_instance_api_1_0")
             << ";device" << i << "Dxvk271Profile=" << (features2Queryable ? (dxvk271Eligible ? "eligible" : "unsupported") : "not_verified")
             << ";device" << i << "Dxvk1103VulkanCandidate=" << (dxvk1103Candidate ? 1 : 0);
