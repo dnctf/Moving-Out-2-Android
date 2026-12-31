@@ -12,6 +12,17 @@ class VulkanNativeProbeTest {
         assertEquals("VK_KHR_swapchain,VK_EXT_memory_budget", parsed["deviceExtensions"])
     }
 
+    @Test fun parsesDxvkVulkanFeatureProfile() {
+        val parsed = VulkanNativeProbe.parse(
+            "status=ok;device0Dxvk271Profile=unsupported;device0Dxvk1103VulkanCandidate=1;" +
+                "device0Vulkan13Requirements=0;device0MaxPushConstantsSize=256"
+        )
+        assertEquals("unsupported", parsed["device0Dxvk271Profile"])
+        assertEquals("1", parsed["device0Dxvk1103VulkanCandidate"])
+        assertEquals("0", parsed["device0Vulkan13Requirements"])
+        assertEquals("256", parsed["device0MaxPushConstantsSize"])
+    }
+
     @Test fun ignoresMalformedSegments() {
         val parsed = VulkanNativeProbe.parse("nonsense;status=failed;=invalid")
         assertEquals(mapOf("status" to "failed"), parsed)
