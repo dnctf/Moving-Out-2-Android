@@ -127,7 +127,6 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         const bool hasMaintenance5Extension = hasExtension("VK_KHR_maintenance5");
         const bool hasRobustness2Extension = hasExtension("VK_EXT_robustness2");
         const bool hasTransformFeedbackExtension = hasExtension("VK_EXT_transform_feedback");
-        const bool hasDescriptorIndexingExtension = hasExtension("VK_EXT_descriptor_indexing");
 
         // These KHR extensions are promoted to Vulkan 1.1 core. Report the
         // advertised names separately from the effective core-or-extension support.
