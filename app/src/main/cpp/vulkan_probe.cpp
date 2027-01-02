@@ -155,7 +155,19 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
 
         void* featureChain = nullptr;
         void** featureChainTail = &featureChain;
-        const bool features2Queryable = instanceApiVersion >= VK_API_VERSION_1_1;
+        // Resolve Vulkan 1.1 query entry points through the instance. Android's
+        // loader exports vkGetInstanceProcAddr, but does not guarantee direct
+        // linkable symbols for promoted device-query commands.
+        auto getPhysicalDeviceFeatures2 =
+            reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2>(
+                vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2"));
+        auto getPhysicalDeviceProperties2 =
+            reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+                vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceProperties2"));
+        const bool features2Queryable =
+            instanceApiVersion >= VK_API_VERSION_1_1 &&
+            getPhysicalDeviceFeatures2 != nullptr &&
+            getPhysicalDeviceProperties2 != nullptr;
         const bool vulkan11Queryable =
             instanceApiVersion >= VK_API_VERSION_1_1 &&
             deviceProps.apiVersion >= VK_API_VERSION_1_1;
@@ -194,7 +206,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         features2.pNext = featureChain;
 
         if (features2Queryable) {
-            vkGetPhysicalDeviceFeatures2(devices[i], &features2);
+            getPhysicalDeviceFeatures2(devices[i], &features2);
         }
 
         VkPhysicalDeviceProperties2 properties2{};
@@ -221,7 +233,7 @@ Java_com_dnctf_movingout2_graphics_VulkanNativeProbe_probeNative(JNIEnv* env, jo
         }
         properties2.pNext = propertiesChain;
         if (features2Queryable) {
-            vkGetPhysicalDeviceProperties2(devices[i], &properties2);
+            getPhysicalDeviceProperties2(devices[i], &properties2);
         }
 
         const bool maintenance5Available =
